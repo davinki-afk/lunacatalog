@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include "settings.h"
+#include "version.h"
 #pragma code_page(65001)
 
 IDI_DOWNLOAD_PAUSE ICON "download-pause.ico"
@@ -13,6 +14,28 @@ IDB_SEARCH_ARROW BITMAP "search-arrow.bmp"
 IDB_SEARCH_ARROW_HOT BITMAP "search-arrow-hot.bmp"
 IDR_RATING_STARS RCDATA "rating.png"
 IDR_ACCOUNT_ICONS RCDATA "account-icons.png"
+
+1 VERSIONINFO
+FILEVERSION LUNACATALOG_VERSION_NUM
+PRODUCTVERSION LUNACATALOG_VERSION_NUM
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "LunaCatalog"
+            VALUE "FileVersion", LUNACATALOG_VERSION_TEXT
+            VALUE "ProductName", "LunaCatalog"
+            VALUE "ProductVersion", LUNACATALOG_VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
 
 IDD_SETTINGS DIALOGEX 0, 0, 310, 226
 STYLE DS_MODALFRAME | DS_CENTER | DS_SHELLFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN
@@ -144,4 +167,17 @@ BEGIN
     LTEXT           "", IDC_ACCOUNT_STATUS, 8, 64, 124, 24, SS_NOPREFIX
     PUSHBUTTON      "Выйти", IDOK, 139, 70, 55, 14
     DEFPUSHBUTTON   "Закрыть", IDCANCEL, 201, 70, 55, 14
+END
+
+
+IDD_SETTINGS_UPDATES DIALOGEX 0, 0, 288, 174
+STYLE DS_CONTROL | DS_SHELLFONT | WS_CHILD | WS_CLIPSIBLINGS
+EXSTYLE WS_EX_CONTROLPARENT
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT          "Текущая версия", IDC_UPDATE_VERSION, 8, 10, 271, 12
+    CONTROL        "Проверять обновления при запуске", IDC_UPDATE_AUTO, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 29, 271, 14
+    LTEXT          "Источник обновлений", IDC_UPDATE_SOURCE_LABEL, 8, 54, 271, 10
+    COMBOBOX       IDC_UPDATE_SOURCE, 8, 66, 146, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT          "Ручная проверка доступна в меню «Инструменты».", IDC_UPDATE_NOTE, 8, 94, 271, 24
 END

@@ -1,8 +1,12 @@
 #include "catalog.h"
 #include "localization.h"
 #include "json.hpp"
+#include "../res/version.h"
 
 #include <algorithm>
+#include <array>
+#include <wincrypt.h>
+#include <shlwapi.h>
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
@@ -135,6 +139,163 @@ std::vector<int> HomeAppIds(const std::string& html, size_t from, size_t to) {
 }
 
 
+}
+
+namespace {
+
+bool ParseReleaseVersion(const std::wstring& label, std::array<unsigned, 4>& version) {
+    version = {};
+    auto position = label.find_first_not_of(L" \t");
+    if (position == std::wstring::npos) return false;
+    const auto end = label.find_last_not_of(L" \t") + 1;
+    if (label[position] == L'v' || label[position] == L'V') ++position;
+    for (auto& part : version) {
+        const auto start = position;
+        while (position < end && label[position] >= L'0' && label[position] <= L'9') {
+            if (part > 99999) return false;
+            part = part * 10 + static_cast<unsigned>(label[position++] - L'0');
+        }
+        if (position == start) return false;
+        if (position == end) return true;
+        if (label[position++] != L'.') return false;
+    }
+    return false;
+}
+
+}
+
+ClientUpdate CheckClientUpdate(UpdateSource source, const Transfer& transfer) {
+    const bool github = source == UpdateSource::GitHub;
+    const auto data = Json::parse(Http().Get(github ?
+        L"https://api.github.com/repos/davinki-afk/lunacatalog/releases/latest" :
+        L"https://api.lunastore.app/v3/apps/959/", 1024 * 1024, transfer));
+    ClientUpdate result;
+    result.version = String(data, github ? "tag_name" : "version");
+    std::array<unsigned, 4> remote = {}, local = {};
+    if (github && !ParseReleaseVersion(result.version, remote)) result.version = String(data, "name");
+    if (!ParseReleaseVersion(result.version, remote) || !ParseReleaseVersion(LUNACATALOG_VERSION_TEXT, local))
+        throw std::wstring(Tr(L"Источник не указал распознаваемый номер версии.",
+                              L"The update source returned an unrecognized version."));
+    result.newer = remote > local;
+    if (!result.newer) return result;
+
+    if (github) {
+        const auto assets = data.find("assets");
+        if (assets != data.end() && assets->is_array()) {
+            const std::wstring prefix = L"https://github.com/davinki-afk/lunacatalog/releases/download/";
+            std::vector<ClientUpdate> executables;
+            for (const auto& asset : *assets) {
+                const auto name = String(asset, "name");
+                const auto url = String(asset, "browser_download_url");
+                if (url.compare(0, prefix.size(), prefix) != 0 ||
+                    url.find_first_of(L" \t\r\n\\") != std::wstring::npos ||
+                    name.size() < 4 || _wcsicmp(name.c_str() + name.size() - 4, L".exe") != 0) continue;
+                auto candidate = result;
+                candidate.url = url;
+                const auto digest = String(asset, "digest");
+                if (digest.compare(0, 7, L"sha256:") == 0) candidate.sha256 = digest.substr(7);
+                if (_wcsicmp(name.c_str(), L"LunaCatalog-XP-x86-Setup.exe") == 0) return candidate;
+                executables.push_back(std::move(candidate));
+            }
+            if (executables.size() == 1) return executables.front();
+        }
+    } else {
+        const auto base = std::wstring(L"https://api.lunastore.app/v3/");
+        for (int offset = 0;;) {
+            const auto response = Json::parse(Http().Get(base + L"apps/959/distributions/?limit=100&offset=" +
+                                                        std::to_wstring(offset), JsonLimit, transfer));
+            auto page = ReadPage<Json>(response, [](const Json& item) { return item; });
+            for (const auto& item : page.items) {
+                std::array<unsigned, 4> version = {};
+                if (item.value("app", 0) != 959 || !item.value("has_download", false) ||
+                    !ParseReleaseVersion(String(item, "version"), version) || version != remote) continue;
+                const auto manifest = item.find("lunabox_manifest");
+                if (manifest == item.end() || !manifest->is_object() || String(*manifest, "type") != L"installer" ||
+                    !String(*manifest, "path").empty()) continue;
+                bool supportsXp = false;
+                const auto platforms = item.find("platforms");
+                if (platforms != item.end() && platforms->is_array())
+                    for (const auto& platform : *platforms) supportsXp |= String(platform, "code") == L"windows_xp";
+                const int id = item.value("id", 0);
+                if (!supportsXp || id <= 0) continue;
+                result.url = base + L"distributions/" + std::to_wstring(id) + L"/download/";
+                return result;
+            }
+            if (!page.hasNext) break;
+            offset += static_cast<int>(page.items.size());
+        }
+    }
+
+    throw std::wstring(Tr(L"В выбранном источнике нет подходящего установщика LunaCatalog.",
+                          L"The selected source has no compatible LunaCatalog installer."));
+}
+
+namespace {
+
+std::wstring InstallerSha256(HANDLE file, HANDLE stop) {
+    HCRYPTPROV provider = 0;
+    HCRYPTHASH hash = 0;
+    if (!CryptAcquireContextW(&provider, nullptr, nullptr, PROV_RSA_AES, CRYPT_VERIFYCONTEXT) &&
+        !CryptAcquireContextW(&provider, nullptr, MS_ENH_RSA_AES_PROV_XP_W, PROV_RSA_AES, CRYPT_VERIFYCONTEXT))
+        return {};
+    std::array<BYTE, 32> digest = {};
+    DWORD digestSize = static_cast<DWORD>(digest.size());
+    // XP SP3 supports SHA-256 through the AES provider. Some XP-targeted headers hide CALG_SHA_256.
+    constexpr ALG_ID sha256 = ALG_CLASS_HASH | ALG_TYPE_ANY | 12;
+    bool valid = CryptCreateHash(provider, sha256, 0, 0, &hash) != FALSE;
+    if (valid) {
+        BYTE bytes[32 * 1024];
+        DWORD read = 0;
+        for (;;) {
+            if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0 ||
+                !ReadFile(file, bytes, sizeof(bytes), &read, nullptr)) {
+                valid = false;
+                break;
+            }
+            if (!read) break;
+            if (!CryptHashData(hash, bytes, read, 0)) {
+                valid = false;
+                break;
+            }
+        }
+        valid = valid && CryptGetHashParam(hash, HP_HASHVAL, digest.data(), &digestSize, 0) &&
+                digestSize == digest.size();
+        CryptDestroyHash(hash);
+    }
+    CryptReleaseContext(provider, 0);
+    std::wstring result;
+    if (valid) {
+        constexpr wchar_t hex[] = L"0123456789abcdef";
+        for (auto byte : digest) {
+            result += hex[byte >> 4];
+            result += hex[byte & 15];
+        }
+    }
+    return result;
+}
+
+}
+
+DownloadedClientUpdate DownloadClientUpdate(const ClientUpdate& update, const std::wstring& folder,
+                                            const Transfer& transfer) {
+    auto file = Http().Download(update.url, folder, L"LunaCatalog-XP-x86-Setup", transfer);
+    auto lock = std::make_shared<Handle>(CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                                   OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    BY_HANDLE_FILE_INFORMATION info = {};
+    DWORD type = 0;
+    const bool executable = *lock && GetFileInformationByHandle(lock->get(), &info) &&
+        !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+        _wcsicmp(PathFindExtensionW(file.c_str()), L".exe") == 0 &&
+        GetBinaryTypeW(file.c_str(), &type) && type == SCS_32BIT_BINARY;
+    const bool verified = executable && (update.sha256.empty() ||
+        _wcsicmp(InstallerSha256(lock->get(), transfer.stop).c_str(), update.sha256.c_str()) == 0);
+    if (!verified || WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) {
+        lock.reset();
+        DeleteFileW(file.c_str());
+        throw std::wstring(Tr(L"Не удалось проверить скачанный установщик LunaCatalog.",
+                              L"Could not verify the downloaded LunaCatalog installer."));
+    }
+    return {std::move(file), std::move(lock)};
 }
 
 void Store::CheckHealth(const ServerConfig& server, const Transfer& transfer) {

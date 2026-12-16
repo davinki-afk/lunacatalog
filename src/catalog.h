@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include "transport.h"
 #include "server_config.h"
 #include "localization.h"
@@ -112,6 +114,22 @@ struct LoginResult {
     State state = State::Failed;
     AccountSession session;
 };
+
+enum class UpdateSource { LunaStore, GitHub };
+
+struct ClientUpdate {
+    std::wstring version, url, sha256;
+    bool newer = false;
+};
+
+struct DownloadedClientUpdate {
+    std::wstring file;
+    std::shared_ptr<Handle> lock;
+};
+
+ClientUpdate CheckClientUpdate(UpdateSource source, const Transfer& transfer);
+DownloadedClientUpdate DownloadClientUpdate(const ClientUpdate& update, const std::wstring& folder,
+                                            const Transfer& transfer);
 
 class Store {
 public:

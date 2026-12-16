@@ -22,6 +22,8 @@ HTTPS uses the Windows certificate stores. The computer needs a correct date and
 | Profiles and collections | Open publisher and reviewer profiles to see their avatar, bio, contacts, recent published apps, and public collections. **My collections** includes your private collections. Collection pages show creation and update dates and use your selected catalog view for their apps. The Notifications shortcut opens your inbox inside the client. |
 | Settings and offline browsing | Choose English or Russian for the interface and select the catalog language separately. Browse cached categories and app lists while offline. Configure cache retention and the download folder. The Server tab accepts a compatible HTTPS instance and can check its API health. Server changes take effect after restart. |
 
+Use **Settings → Updates** to choose LunaStore or GitHub and enable startup checks. **Tools → Check for updates** starts a manual check. When you accept an update, the client downloads the installer, verifies it, and closes to let the installer run.
+
 ## Build directly on Windows
 
 For a single PowerShell command that builds the client, libcurl, OpenSSL, and zlib, see [Build LunaCatalog and its libraries on Windows](BUILD-WINDOWS.md).

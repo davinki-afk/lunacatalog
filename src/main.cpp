@@ -19,6 +19,8 @@
 #include <process.h>
 #include <shlobj.h>
 
+#include "../res/version.h"
+
 #include <algorithm>
 #include <cmath>
 #include <deque>
@@ -34,7 +36,7 @@ using namespace luna;
 
 enum Control {
     Back = 100, Refresh, Open, Save, CancelDownload, Exit,
-    Categories, Tiles, Builds, ToggleCategories, ExplorerTiles, StoreCards, ViewMenu, Up, Forward, Home, Downloads, DownloadList, DownloadStop, DownloadRetry, DownloadFolder, Install, DeveloperSite, About, Settings, DownloadHistoryMenu, DownloadHistoryRemove, DownloadHistoryClear, QueueDistribution, DownloadStart, AddToDownloads, DownloadPause, CatalogSearch, RunCatalogSearch, CatalogIcons, CatalogList, CatalogDetails, CatalogDetailsLarge, CopyAppLink, Account, ReviewStars, ReviewTextEdit, ReviewSave, ReviewDelete, ReviewSignIn, MyProfile, Notifications, Collections, AddDefaultCollection, PickCollections
+    Categories, Tiles, Builds, ToggleCategories, ExplorerTiles, StoreCards, ViewMenu, Up, Forward, Home, Downloads, DownloadList, DownloadStop, DownloadRetry, DownloadFolder, Install, DeveloperSite, About, Settings, DownloadHistoryMenu, DownloadHistoryRemove, DownloadHistoryClear, QueueDistribution, DownloadStart, AddToDownloads, DownloadPause, CatalogSearch, RunCatalogSearch, CatalogIcons, CatalogList, CatalogDetails, CatalogDetailsLarge, CopyAppLink, Account, ReviewStars, ReviewTextEdit, ReviewSave, ReviewDelete, ReviewSignIn, MyProfile, Notifications, Collections, AddDefaultCollection, PickCollections, CheckUpdates, CheckUpdatesOnStartup
 };
 
 constexpr UINT_PTR PollTimer = 1;
@@ -1056,7 +1058,8 @@ private:
             }
             return 0;
         case WM_CLOSE:
-            if (downloadJob_ && WaitForSingleObject(downloadJob_->stop.get(), 0) != WAIT_OBJECT_0) {
+            if ((downloadJob_ && WaitForSingleObject(downloadJob_->stop.get(), 0) != WAIT_OBJECT_0) ||
+                updateDownloadJob_) {
                 if (MessageBoxW(window_, Tr(L"Прервать скачивание и закрыть LunaCatalog?", L"Cancel the download and close LunaCatalog?"), L"LunaCatalog",
                                 MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
             }
@@ -1137,6 +1140,9 @@ private:
         CheckMenuRadioItem(viewMenu_, 0, static_cast<UINT>(CatalogView::Cards), static_cast<UINT>(catalogView_), MF_BYPOSITION);
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(viewMenu_), Tr(L"&Вид", L"&View"));
         AppendMenuW(menu, MF_STRING, Account, Tr(L"&Аккаунт", L"&Account"));
+        const auto tools = CreatePopupMenu();
+        AppendMenuW(tools, MF_STRING, CheckUpdates, Tr(L"Проверить обновления…", L"Check for updates…"));
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(tools), Tr(L"&Инструменты", L"&Tools"));
         const auto help = CreatePopupMenu();
         AppendMenuW(help, MF_STRING, About, Tr(L"&О программе…", L"&About…"));
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(help), Tr(L"&Справка", L"&Help"));
@@ -1352,6 +1358,11 @@ private:
         LoadHomeFromCache();
         accountSession_.refresh = ReadSavedRefreshToken();
         if (!accountSession_.refresh.empty()) RestoreAccount();
+        DWORD updateSettings = 0;
+        if (ReadDwordSetting(L"ClientUpdates", updateSettings) && updateSettings <= 3)
+            updateSettings_ = updateSettings;
+        if (updateSettings_ & UpdateAutomatic)
+            PostMessageW(window_, WM_COMMAND, CheckUpdatesOnStartup, 0);
         SetFocus(tree_);
         return true;
     }
@@ -3379,9 +3390,14 @@ private:
             job->finish(job->error);
             changed = true;
         }
-        if (!downloadJob_) StartNextDownload();
-        StartNextDistribution();
-        if (changed || downloadJob_) UpdateCommands();
+        if (!pendingUpdate_.file.empty()) {
+            InstallReadyUpdate();
+            if (updateClosing_) return;
+        } else {
+            if (!downloadJob_) StartNextDownload();
+            StartNextDistribution();
+        }
+        if (changed || downloadJob_ || updateDownloadJob_) UpdateCommands();
         else if (downloadCompletedAt_) UpdateStatusProgress();
         MaybeLoadMoreNotifications();
         if (!appLikeLookupAttempted_) LoadAppLike();
@@ -3441,6 +3457,10 @@ private:
             const auto text = stopping ? Tr(L"Отмена скачивания…", L"Cancelling download…") :
                 Tr(L"Скачивание   •   ", L"Downloading   •   ") + std::to_wstring(kib) + Tr(L" КБ", L" KB");
             ShowStatus(text);
+        } else if (updateDownloadJob_) {
+            const auto kib = InterlockedCompareExchange(&updateDownloadJob_->downloadedKiB, 0, 0);
+            ShowStatus(Tr(L"Скачивание обновления   •   ", L"Downloading update   •   ") +
+                       std::to_wstring(kib) + Tr(L" КБ", L" KB"));
         } else {
             ShowStatus(statusText_);
         }
@@ -3472,9 +3492,10 @@ private:
         if (downloadCompletedAt_ && GetTickCount() - downloadCompletedAt_ >= 650) downloadCompletedAt_ = 0;
         const bool loading = browseJob_ || categoryJob_ || homeJob_ ||
                              (ShowingDetails() && (appIconJob_ || screenshotJob_ || previewJob_));
-        const int percent = downloadJob_ ? InterlockedCompareExchange(&downloadJob_->downloadPercent, 0, 0)
-                                        : !loading && downloadCompletedAt_ ? 100 : -1;
-        const bool visible = downloadJob_ || loading || downloadCompletedAt_;
+        const auto transfer = downloadJob_ ? downloadJob_ : updateDownloadJob_;
+        const int percent = transfer ? InterlockedCompareExchange(&transfer->downloadPercent, 0, 0)
+                                     : !loading && downloadCompletedAt_ ? 100 : -1;
+        const bool visible = transfer || loading || downloadCompletedAt_;
         const bool marquee = visible && percent < 0 && !(downloadJob_ && downloadPaused_);
         if (statusProgressMarquee_ != marquee) {
             if (!marquee) SendMessageW(statusProgress_, PBM_SETMARQUEE, FALSE, 0);
@@ -7870,7 +7891,7 @@ private:
     }
 
     void StartNextDownload() {
-        if (downloadJob_ || downloadPaused_) return;
+        if (downloadJob_ || downloadPaused_ || updateClosing_ || !pendingUpdate_.file.empty()) return;
         const auto queued = std::find_if(downloadEntries_.begin(), downloadEntries_.end(),
             [](const DownloadEntry& entry) {
                 return entry.state == DownloadEntry::State::Queued && entry.launchRequested;
@@ -7975,7 +7996,7 @@ private:
     }
 
     void StartNextDistribution() {
-        if (distributionJob_ || launchingDistribution_ || !FinishDistribution()) return;
+        if (updateClosing_ || !pendingUpdate_.file.empty() || distributionJob_ || launchingDistribution_ || !FinishDistribution()) return;
         if (distributionLaunches_.empty()) return;
         auto launch = std::move(distributionLaunches_.front());
         distributionLaunches_.pop_front();
@@ -8291,11 +8312,118 @@ private:
             });
     }
 
+    static constexpr DWORD UpdateGitHub = 1;
+    static constexpr DWORD UpdateAutomatic = 2;
+
+    static DWORD SelectedUpdateSettings(HWND page) {
+        const auto source = SendDlgItemMessageW(page, IDC_UPDATE_SOURCE, CB_GETCURSEL, 0, 0);
+        return (source == 1 ? UpdateGitHub : 0) |
+               (IsDlgButtonChecked(page, IDC_UPDATE_AUTO) == BST_CHECKED ? UpdateAutomatic : 0);
+    }
+
+    void DownloadUpdate(const ClientUpdate& update) {
+        if (updateDownloadJob_ || !pendingUpdate_.file.empty()) return;
+        const auto owner = GetLastActivePopup(window_);
+        if (!CheckDownloadFolder(downloadFolderPath_, owner)) return;
+        Start<DownloadedClientUpdate>(updateDownloadJob_,
+            [update, folder = downloadFolderPath_](const Transfer& transfer) {
+                return DownloadClientUpdate(update, folder, transfer);
+            },
+            [this](DownloadedClientUpdate result, const std::wstring& error) {
+                if (!error.empty()) {
+                    Status(error);
+                    MessageBoxW(GetLastActivePopup(window_), error.c_str(),
+                                Tr(L"Обновление LunaCatalog", L"LunaCatalog update"), MB_OK | MB_ICONWARNING);
+                    return;
+                }
+                pendingUpdate_ = std::move(result);
+                Status(Tr(L"Обновление скачано. Ожидание запуска установщика…",
+                          L"Update downloaded. Waiting to start the installer…"));
+            });
+    }
+
+    void InstallReadyUpdate() {
+        if (updateClosing_ || downloadJob_ || distributionJob_ || launchingDistribution_ || accountJob_ ||
+            GetLastActivePopup(window_) != window_ || !FinishDistribution()) return;
+        // Hold the verified file open until Windows has opened the installer.
+        auto update = std::move(pendingUpdate_);
+        pendingUpdate_ = {};
+        wchar_t module[MAX_PATH] = {};
+        const auto length = GetModuleFileNameW(nullptr, module, ARRAYSIZE(module));
+        std::wstring parameters;
+        if (length && length < ARRAYSIZE(module)) {
+            const std::wstring path(module, length);
+            const auto directory = path.substr(0, path.find_last_of(L'\\'));
+            if (!directory.empty()) parameters = L"/DIR=\"" + directory + L"\"";
+        }
+
+        SHELLEXECUTEINFOW launch = {};
+        launch.cbSize = sizeof(launch);
+        launch.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+        launch.hwnd = window_;
+        launch.lpVerb = L"open";
+        launch.lpFile = update.file.c_str();
+        launch.lpParameters = parameters.empty() ? nullptr : parameters.c_str();
+        launch.nShow = SW_SHOWNORMAL;
+        updateClosing_ = true;
+        if (ShellExecuteExW(&launch)) {
+            PostMessageW(window_, WM_CLOSE, 0, 0);
+            return;
+        }
+        updateClosing_ = false;
+        const auto message = Tr(L"Не удалось запустить установщик. Файл сохранён: ",
+                                L"Could not start the installer. The file was saved at: ") + update.file;
+        Status(message);
+        MessageBoxW(window_, message.c_str(), Tr(L"Обновление LunaCatalog", L"LunaCatalog update"),
+                    MB_OK | MB_ICONWARNING);
+    }
+
+    void CheckForClientUpdate(bool manual) {
+        if (updateDownloadJob_ || !pendingUpdate_.file.empty() || updateClosing_) return;
+        if (manual) {
+            updateManual_ = true;
+            Status(Tr(L"Проверка обновлений…", L"Checking for updates…"));
+        }
+        if (clientUpdateJob_) return;
+        const auto source = updateSettings_ & UpdateGitHub ? UpdateSource::GitHub : UpdateSource::LunaStore;
+        Start<ClientUpdate>(clientUpdateJob_,
+            [source](const Transfer& transfer) { return CheckClientUpdate(source, transfer); },
+            [this](ClientUpdate result, const std::wstring& error) {
+                const bool showResult = updateManual_;
+                updateManual_ = false;
+                const auto dialog = GetLastActivePopup(window_);
+                const auto caption = Tr(L"Обновление LunaCatalog", L"LunaCatalog update");
+                if (!error.empty()) {
+                    if (showResult) {
+                        Status(error);
+                        MessageBoxW(dialog, error.c_str(), caption, MB_OK | MB_ICONWARNING);
+                    }
+                    return;
+                }
+                if (!result.newer) {
+                    if (showResult) {
+                        const auto message = Tr(L"Обновлений нет. Текущая версия: ", L"No update is available. Current version: ") +
+                                             std::wstring(LUNACATALOG_VERSION_TEXT);
+                        Status(message);
+                        MessageBoxW(dialog, message.c_str(), caption, MB_OK | MB_ICONINFORMATION);
+                    }
+                    return;
+                }
+                const auto available = Tr(L"Доступна версия ", L"Version ") + result.version +
+                    Tr(L". Текущая версия: ", L" is available. Current version: ") + LUNACATALOG_VERSION_TEXT + L".";
+                Status(available);
+                const auto message = available + Tr(L"\nСкачать и запустить установщик? LunaCatalog закроется перед установкой.",
+                    L"\nDownload and launch the installer? LunaCatalog will close for installation.");
+                if (MessageBoxW(dialog, message.c_str(), caption, MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES)
+                    DownloadUpdate(result);
+            });
+    }
+
     struct SettingsDialog {
         explicit SettingsDialog(Window& owner) : window(owner) {}
 
         Window& window;
-        HWND pages[5] = {};
+        HWND pages[6] = {};
         ServerConfig server = ReadServerConfig();
         bool automaticPlatforms = true;
         bool updatingPlatformList = false;
@@ -8471,6 +8599,7 @@ private:
             case IDC_SERVER_CHECK:
             case IDC_SERVER_DEFAULT:
             case IDC_DELETE_INSTALLER:
+            case IDC_UPDATE_AUTO:
             case IDC_PLATFORM_AUTO:
                 return SendMessageW(GetParent(page), message, wParam, lParam);
             case IDC_SERVER_API:
@@ -8484,6 +8613,7 @@ private:
             case IDC_CACHE_CATALOG:
             case IDC_CACHE_ICONS:
             case IDC_CACHE_SCREENSHOTS:
+            case IDC_UPDATE_SOURCE:
                 if (HIWORD(wParam) == CBN_SELCHANGE)
                     return SendMessageW(GetParent(page), message, wParam, lParam);
                 break;
@@ -8522,6 +8652,10 @@ private:
         SetDlgItemTextW(server, IDC_SERVER_CHECK, L"Check API");
         SetDlgItemTextW(server, IDC_SERVER_DEFAULT, L"Restore defaults");
         SetDlgItemTextW(server, IDC_SERVER_RESTART, L"Server changes take effect after restart.");
+        const auto updates = settings.pages[5];
+        SetDlgItemTextW(updates, IDC_UPDATE_AUTO, L"Check for updates at startup");
+        SetDlgItemTextW(updates, IDC_UPDATE_SOURCE_LABEL, L"Update source");
+        SetDlgItemTextW(updates, IDC_UPDATE_NOTE, L"Use the Tools menu to check manually.");
     }
 
     static void ShowSettingsPage(HWND dialog, const SettingsDialog& settings) {
@@ -8540,6 +8674,7 @@ private:
                    (IsDlgButtonChecked(page, IDC_DELETE_INSTALLER) == BST_CHECKED) != settings.window.deleteInstaller_ ||
                    CacheSettingsChanged(SelectedCacheSettings(settings.pages[2]), settings.window.cacheSettings_) ||
                    PlatformSettingsChanged(settings) ||
+                   SelectedUpdateSettings(settings.pages[5]) != settings.window.updateSettings_ ||
                    ControlText(GetDlgItem(settings.pages[4], IDC_SERVER_API)) != settings.server.api ||
                    ControlText(GetDlgItem(settings.pages[4], IDC_SERVER_WEBSITE)) != settings.server.website ||
                    LanguageSettingsChanged(SelectedLanguages(settings.pages[0], settings.window.languagePreferences_),
@@ -8557,9 +8692,10 @@ private:
             SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(&settings));
             const auto tabs = GetDlgItem(dialog, IDC_SETTINGS_TABS);
             const int resources[] = {IDD_SETTINGS_LANGUAGE, IDD_SETTINGS_DISTRIBUTIONS, IDD_SETTINGS_CACHE,
-                                     IDD_SETTINGS_PLATFORMS, IDD_SETTINGS_SERVER};
+                                     IDD_SETTINGS_PLATFORMS, IDD_SETTINGS_SERVER, IDD_SETTINGS_UPDATES};
             const wchar_t* labels[] = {Tr(L"Язык", L"Language"), Tr(L"Дистрибуции", L"Distributions"),
-                Tr(L"Кэш", L"Cache"), Tr(L"Платформы", L"Platforms"), Tr(L"Сервер", L"Server")};
+                Tr(L"Кэш", L"Cache"), Tr(L"Платформы", L"Platforms"), Tr(L"Сервер", L"Server"),
+                Tr(L"Обновления", L"Updates")};
             RECT pageBounds = {};
             GetClientRect(tabs, &pageBounds);
             for (int i = 0; i < static_cast<int>(ARRAYSIZE(resources)); ++i) {
@@ -8622,6 +8758,14 @@ private:
             for (const int field : {IDC_SERVER_API, IDC_SERVER_WEBSITE})
                 SendDlgItemMessageW(self.serverSettingsPage_, field, EM_SETLIMITTEXT, 512, 0);
             SetServerFields(self.serverSettingsPage_, settings.server);
+            const auto updatePage = settings.pages[5];
+            const auto updateSource = GetDlgItem(updatePage, IDC_UPDATE_SOURCE);
+            for (const auto* label : {L"LunaStore", L"GitHub"})
+                SendMessageW(updateSource, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+            SendMessageW(updateSource, CB_SETCURSEL, self.updateSettings_ & UpdateGitHub ? 1 : 0, 0);
+            CheckDlgButton(updatePage, IDC_UPDATE_AUTO, self.updateSettings_ & UpdateAutomatic ? BST_CHECKED : BST_UNCHECKED);
+            const auto version = Tr(L"Текущая версия: ", L"Current version: ") + std::wstring(LUNACATALOG_VERSION_TEXT);
+            SetDlgItemTextW(updatePage, IDC_UPDATE_VERSION, version.c_str());
             SetSettingsFolder(dialog, settings, self.downloadFolderPath_);
             TabCtrl_SetCurSel(tabs, 0);
             ShowSettingsPage(dialog, settings);
@@ -8696,6 +8840,8 @@ private:
         case IDC_CACHE_CATALOG:
         case IDC_CACHE_ICONS:
         case IDC_CACHE_SCREENSHOTS:
+        case IDC_UPDATE_SOURCE:
+        case IDC_UPDATE_AUTO:
             UpdateSettingsApply(dialog, *settings);
             return TRUE;
         case IDC_SERVER_API:
@@ -8816,6 +8962,20 @@ private:
                        L"Address saved. Restart LunaCatalog to switch servers.");
                 SetDlgItemTextW(serverPage, IDC_SERVER_STATUS, message);
                 self.Status(message);
+            }
+            const auto updates = SelectedUpdateSettings(settings->pages[5]);
+            if (updates != self.updateSettings_) {
+                if (!SaveDwordSetting(L"ClientUpdates", updates)) {
+                    MessageBoxW(dialog, Tr(L"Не удалось сохранить настройки обновления.", L"Could not save update settings."),
+                                L"LunaCatalog", MB_OK | MB_ICONWARNING);
+                    return TRUE;
+                }
+                const bool checkNow = (updates & UpdateAutomatic) &&
+                    (!(self.updateSettings_ & UpdateAutomatic) || (updates & UpdateGitHub) != (self.updateSettings_ & UpdateGitHub));
+                Stop(self.clientUpdateJob_);
+                self.updateManual_ = false;
+                self.updateSettings_ = updates;
+                if (checkNow) PostMessageW(self.window_, WM_COMMAND, CheckUpdatesOnStartup, 0);
             }
             UpdateSettingsApply(dialog, *settings);
             if (closeAfterSaving) EndDialog(dialog, IDOK);
@@ -9678,6 +9838,10 @@ private:
         case DownloadHistoryClear:
             RemoveDownloadHistory(command == DownloadHistoryClear);
             break;
+        case CheckUpdates:
+        case CheckUpdatesOnStartup:
+            CheckForClientUpdate(command == CheckUpdates);
+            break;
         case Settings: {
             SettingsDialog settings{*this};
             if (DialogBoxParamW(instance_, MAKEINTRESOURCEW(IDD_SETTINGS), window_, SettingsDispatch,
@@ -9938,6 +10102,12 @@ private:
     std::vector<std::unique_ptr<Job>> jobs_;
     Job* categoryJob_ = nullptr;
     Job* browseJob_ = nullptr;
+    Job* clientUpdateJob_ = nullptr;
+    Job* updateDownloadJob_ = nullptr;
+    DownloadedClientUpdate pendingUpdate_;
+    bool updateClosing_ = false;
+    DWORD updateSettings_ = 0;
+    bool updateManual_ = false;
     Job* accountJob_ = nullptr;
     Job* accountAvatarJob_ = nullptr;
     HWND accountHeaderDialog_ = nullptr;
