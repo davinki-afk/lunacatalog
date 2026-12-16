@@ -553,16 +553,47 @@ static UserCollection ReadCollection(const Json& item) {
     return collection;
 }
 
-std::string Store::ReadCollectionJson(const std::wstring& url, AccountSession& session,
+JsonReply Store::AccountRequest(AccountMethod method, const std::wstring& url, AccountSession& session,
                                       const Transfer& transfer) const {
-    auto reply = http_.AccountJson(AccountMethod::Get, url, {}, transfer, session.access, JsonLimit);
+    auto reply = http_.AccountJson(method, url, {}, transfer, session.access, JsonLimit);
     if (reply.status == 401 && session) {
         session = RefreshSession(session.refresh, transfer);
         if (session)
-            reply = http_.AccountJson(AccountMethod::Get, url, {}, transfer, session.access, JsonLimit);
+            reply = http_.AccountJson(method, url, {}, transfer, session.access, JsonLimit);
     }
     if (reply.status == 401)
         throw std::wstring(Tr(L"Сессия истекла. Войдите в аккаунт снова.", L"Your session expired. Sign in again."));
+    return reply;
+}
+
+Page<AccountNotification> Store::Notifications(int page, AccountSession& session, const Transfer& transfer) const {
+    if (!session) throw std::wstring(Tr(L"Войдите в аккаунт.", L"Sign in to your account."));
+    const auto url = ApiBase() + L"me/notifications/?limit=20&page=" + std::to_wstring(page);
+    const auto reply = AccountRequest(AccountMethod::Get, url, session, transfer);
+    if (reply.status == 429)
+        throw std::wstring(Tr(L"Слишком много запросов. Попробуйте позже.", L"Too many requests. Try again later."));
+    if (reply.status == 503)
+        throw std::wstring(Tr(L"Уведомления временно недоступны.", L"Notifications are temporarily unavailable."));
+    if (reply.status != 200)
+        throw std::wstring(Tr(L"Не удалось загрузить уведомления.", L"Could not load notifications."));
+    return ReadPage<AccountNotification>(Json::parse(reply.body), [](const Json& item) {
+        return AccountNotification{String(item, "title"), String(item, "content"),
+                                   String(item, "type"), String(item, "created_at"), String(item, "read_at").empty()};
+    });
+}
+
+bool Store::MarkNotificationsRead(AccountSession& session, const Transfer& transfer) const {
+    if (!session) throw std::wstring(Tr(L"Войдите в аккаунт.", L"Sign in to your account."));
+    const auto reply = AccountRequest(AccountMethod::Post, ApiBase() + L"me/notifications/mark-all-read/", session, transfer);
+    if (reply.status != 204)
+        throw std::wstring(Tr(L"Сервер не подтвердил прочтение уведомлений.",
+                              L"The server did not confirm that notifications were read."));
+    return true;
+}
+
+std::string Store::ReadCollectionJson(const std::wstring& url, AccountSession& session,
+                                      const Transfer& transfer) const {
+    const auto reply = AccountRequest(AccountMethod::Get, url, session, transfer);
     if (reply.status != 200)
         throw std::wstring(Tr(L"Не удалось загрузить коллекции.", L"Could not load collections."));
     return reply.body;

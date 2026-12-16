@@ -505,7 +505,7 @@ Http::Response Http::Fetch(const std::wstring& url, DWORD limit, HANDLE output,
     }
     const auto range = std::to_string(offset) + "-";
     if (offset) set(CURLOPT_RANGE, range.c_str());
-    if (!json.empty()) {
+    if (!json.empty() || method == AccountMethod::Post) {
         set(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(json.size()));
         set(CURLOPT_COPYPOSTFIELDS, json.c_str());
     }
@@ -601,7 +601,7 @@ std::vector<std::string> Http::GetImages(const std::vector<std::wstring>& urls, 
 std::string Http::PostJson(const std::wstring& url, const std::string& body, DWORD limit,
                            const Transfer& transfer) const {
     TempFile output(TempDirectory());
-    Fetch(url, limit, output.file.get(), transfer, body);
+    Fetch(url, limit, output.file.get(), transfer, body, 0, {}, false, nullptr, AccountMethod::Post);
     return ReadFileContents(output.file.get(), limit);
 }
 

@@ -542,6 +542,7 @@ public:
         if (boldUnderline_) DeleteObject(boldUnderline_);
         if (titleFont_) DeleteObject(titleFont_);
         if (ratingFont_) DeleteObject(ratingFont_);
+        if (notificationFont_) DeleteObject(notificationFont_);
         if (ratingStars_) DeleteObject(ratingStars_);
         if (sidebarTheme_) CloseThemeData(sidebarTheme_);
         if (treeTheme_) CloseThemeData(treeTheme_);
@@ -1101,6 +1102,9 @@ private:
         titleFont_ = CreateFontW(-Px(23), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                  OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
                                  DEFAULT_PITCH, L"Tahoma");
+        notificationFont_ = CreateFontW(-Px(18), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                        DEFAULT_PITCH, L"Tahoma");
         ratingFont_ = CreateFontW(-Px(52), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                   OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
                                   DEFAULT_PITCH, L"Tahoma");
@@ -2141,11 +2145,11 @@ private:
     }
 
     bool ShowingCollectionOverview() const {
-        return collectionsVisible_ && !selectedCollection_.id && !downloadsVisible_;
+        return collectionsVisible_ && !notificationsVisible_ && !selectedCollection_.id && !downloadsVisible_;
     }
 
     bool ShowingDetails() const { return detail_ && !downloadsVisible_; }
-    bool ShowingApplication() const { return ShowingDetails() && !profileId_ && !collectionsVisible_; }
+    bool ShowingApplication() const { return ShowingDetails() && !profileId_ && !collectionsVisible_ && !notificationsVisible_; }
 
     RECT ApplicationGroup() const {
         const int top = panePadding_.cyTopHeight - paneScroll_;
@@ -2432,7 +2436,7 @@ private:
         const int headingBottom = showHome || collectionOverview ? top + Px(44) : CategoryHeader(right).bottom;
         Arrange(pageHeading_, SidebarRight(), top, right - SidebarRight(), headingBottom - top, showHeading);
         if (showHeading && !liveResize) InvalidateRect(pageHeading_, nullptr, FALSE);
-        const bool showCollectionApps = showDetails && selectedCollection_.id && !collectionApps_.empty();
+        const bool showCollectionApps = showDetails && !notificationsVisible_ && selectedCollection_.id && !collectionApps_.empty();
         const int detailWidth = right - SidebarRight();
         const int detailHeight = showCollectionApps ?
             (std::min)(CollectionHeaderHeight(detailWidth - GetSystemMetrics(SM_CXVSCROLL) - 2 * DetailPadding()),
@@ -3307,6 +3311,7 @@ private:
         StartNextDistribution();
         if (changed || downloadJob_) UpdateCommands();
         else if (downloadCompletedAt_) UpdateStatusProgress();
+        MaybeLoadMoreNotifications();
         PrefetchIcons();
     }
 
@@ -3323,7 +3328,7 @@ private:
         ToolState(TB_ENABLEBUTTON, Back, downloadsVisible_ || detail_ || !home_);
         ToolState(TB_ENABLEBUTTON, Up, downloadsVisible_ || detail_ || !home_);
         ToolState(TB_ENABLEBUTTON, Forward, !detail_ && !home_ && !downloadsVisible_ && forwardCategory_ == categoryId_ && forwardApp_ != 0);
-        const bool canOpen = !downloadsVisible_ && (selectedCollection_.id ?
+        const bool canOpen = !downloadsVisible_ && (selectedCollection_.id && !notificationsVisible_ ?
             ListView_GetNextItem(tiles_, -1, LVNI_SELECTED) >= 0 : !detail_ && (home_
             ? homeFocus_ >= 0 && static_cast<size_t>(homeFocus_) < homeEntries_.size() && homeEntries_[homeFocus_].CanOpen()
             : ListView_GetNextItem(tiles_, -1, LVNI_SELECTED) >= 0));
@@ -4565,7 +4570,7 @@ private:
     }
 
     void OpenApp(int row = -1) {
-        if (downloadsVisible_ || (!selectedCollection_.id && (detail_ || home_))) return;
+        if (downloadsVisible_ || notificationsVisible_ || (!selectedCollection_.id && (detail_ || home_))) return;
         if (row < 0) row = ListView_GetNextItem(tiles_, -1, LVNI_SELECTED);
         if (row < 0 || static_cast<size_t>(row) >= TileApps().size()) return;
         const App app = TileApps()[row];
@@ -4691,6 +4696,7 @@ private:
     }
 
     void CloseUserProfile() {
+        CloseNotifications();
         CloseCollections();
         if (!profileId_) return;
         Stop(profileJob_);
@@ -4706,6 +4712,7 @@ private:
 
     void ShowUserProfile(int id, const std::wstring& name = {}) {
         if (id <= 0) return;
+        CloseNotifications();
         if (collectionsVisible_) {
             if (collectionsReturnToDetail_) detailScroll_ = collectionsReturnScroll_;
             CloseCollections();
@@ -4890,7 +4897,7 @@ private:
             PrefetchIcons();
         };
         if (own) {
-            StartCollectionAccountRead<std::vector<App>>(load, finish);
+            StartAccountRead<std::vector<App>>(load, finish);
         } else {
             Start<std::vector<App>>(collectionsJob_, [load](const Transfer& transfer) {
                 AccountSession anonymous;
@@ -4903,7 +4910,7 @@ private:
     }
 
     template<class Items, class Load, class Finish>
-    void StartCollectionAccountRead(Load load, Finish finish) {
+    void StartAccountRead(Load load, Finish finish) {
         struct Result {
             AccountSession session;
             Items items;
@@ -4941,11 +4948,96 @@ private:
             });
     }
 
+    void CloseNotifications() {
+        if (!notificationsVisible_) return;
+        ++notificationsGeneration_;
+        notificationsVisible_ = false;
+        notificationsLoading_ = false;
+        notifications_.clear();
+        notificationRows_.clear();
+        notificationsError_.clear();
+        detail_ = notificationsReturnToDetail_;
+        detailScroll_ = notificationsReturnScroll_;
+    }
+
+    void ShowNotifications() {
+        if (accountJob_) return;
+        if (!notificationsVisible_ && !accountSession_) {
+            Command(Account);
+            return;
+        }
+        if (!notificationsVisible_) {
+            notificationsReturnToDetail_ = detail_;
+            notificationsReturnScroll_ = detailScroll_;
+        }
+        if (distributionWindow_) DestroyWindow(distributionWindow_);
+        ActivateDetailInput(nullptr);
+        SetDetailHover(nullptr);
+        notificationsVisible_ = detail_ = true;
+        downloadsVisible_ = false;
+        notifications_.clear();
+        notificationsError_.clear();
+        notificationsNextPage_ = 1;
+        detailScroll_ = 0;
+        ++notificationsGeneration_;
+        LoadNotificationPage();
+        Layout();
+        UpdateCommands();
+        SetFocus(detailPanel_);
+    }
+
+    void LoadNotificationPage() {
+        if (notificationsLoading_ || !notificationsNextPage_ || accountJob_) return;
+        const int page = notificationsNextPage_;
+        const auto generation = notificationsGeneration_;
+        notificationsLoading_ = true;
+        notificationsError_.clear();
+        StartAccountRead<Page<AccountNotification>>(
+            [page, language = languagePreferences_.catalog](AccountSession& session, const Transfer& transfer) {
+                return Store(language).Notifications(page, session, transfer);
+            },
+            [this, generation, page](Page<AccountNotification> result, const std::wstring& error) {
+                if (generation != notificationsGeneration_) return;
+                notificationsLoading_ = false;
+                notificationsError_ = error;
+                bool markRead = false;
+                if (error.empty()) {
+                    markRead = std::any_of(result.items.begin(), result.items.end(),
+                                           [](const AccountNotification& item) { return item.wasUnread; });
+                    for (auto& item : result.items) notifications_.push_back(std::move(item));
+                    notificationsNextPage_ = result.hasNext ? page + 1 : 0;
+                }
+                Layout();
+                UpdateCommands();
+                if (markRead) MarkNotificationsRead(generation);
+            });
+        InvalidateDetailCanvas();
+    }
+
+    void MarkNotificationsRead(unsigned generation) {
+        StartAccountRead<bool>(
+            [](AccountSession& session, const Transfer& transfer) {
+                return Store().MarkNotificationsRead(session, transfer);
+            },
+            [this, generation](bool, const std::wstring& error) {
+                if (generation == notificationsGeneration_ && !error.empty()) Status(error);
+            });
+    }
+
+    void MaybeLoadMoreNotifications() {
+        if (!notificationsVisible_ || downloadsVisible_ || notificationRows_.empty() ||
+            !notificationsNextPage_ || notificationsLoading_ || !notificationsError_.empty() || accountJob_) return;
+        RECT client = {};
+        GetClientRect(detailPanel_, &client);
+        if (detailScroll_ + client.bottom >= notificationRows_.back().bottom) LoadNotificationPage();
+    }
+
     void ShowCollections(int owner) {
         if (!owner && (!accountSession_ || accountJob_)) {
             if (!accountSession_) Command(Account);
             return;
         }
+        CloseNotifications();
         if (!collectionsVisible_) {
             collectionsReturnToDetail_ = detail_;
             collectionsReturnScroll_ = detailScroll_;
@@ -4981,7 +5073,7 @@ private:
                     return Store(language).Collections(owner, anonymous, transfer);
                 }, finish);
         } else {
-            StartCollectionAccountRead<std::vector<UserCollection>>(
+            StartAccountRead<std::vector<UserCollection>>(
                 [language](AccountSession& session, const Transfer& transfer) {
                     return Store(language).Collections(0, session, transfer);
                 }, finish);
@@ -5235,6 +5327,7 @@ private:
                 return 0;
             }
             const POINT hit = {point.x, point.y + self.detailScroll_};
+            if (self.notificationsVisible_) return 0;
             if (self.collectionsVisible_) {
                 if (const auto* collection = self.CollectionAt(hit)) self.ShowCollection(*collection);
                 return 0;
@@ -5284,6 +5377,7 @@ private:
                         return TRUE;
                     }
                 }
+                if (self.notificationsVisible_) break;
                 point.y += self.detailScroll_;
                 if (self.collectionsVisible_) {
                     if (self.CollectionAt(point)) {
@@ -5423,7 +5517,7 @@ private:
             }
         }
 
-        if (profileId_ || collectionsVisible_)
+        if (profileId_ || collectionsVisible_ || notificationsVisible_)
             for (auto& item : controls) item.visible = false;
         return controls;
     }
@@ -5706,6 +5800,11 @@ private:
         const int heading = DetailSectionHeight();
         const int width = (std::max)(1, right - 2 * left);
         const bool changedWidth = descriptionWidth_ != width;
+        if (notificationsVisible_) {
+            detailHeight_ = LayoutNotifications(right - left);
+            PositionDetailViewport(client, right, scrollbar);
+            return;
+        }
         if (collectionsVisible_) {
             detailHeight_ = LayoutCollections(left, width);
             PositionDetailViewport(client, right, scrollbar);
@@ -6224,12 +6323,81 @@ private:
 
     }
 
+    struct NotificationRow {
+        int top, titleHeight, contentHeight, bottom;
+    };
+
+    int LayoutNotifications(int right) {
+        notificationRows_.clear();
+        int top = Px(52);
+        if (notifications_.empty()) return top + Px(48);
+        const auto dc = GetDC(detailPanel_);
+        const int width = (std::max)(1, right - Px(53));
+        for (const auto& item : notifications_) {
+            const int titleHeight = dc ? MeasurePaneText(dc, notificationFont_, width, item.title) : Px(22);
+            const int contentHeight = dc ? MeasurePaneText(dc, font_, width, item.content) : Px(16);
+            const int bottom = top + (std::max)(Px(56), titleHeight + contentHeight + Px(29));
+            notificationRows_.push_back({top, titleHeight, contentHeight, bottom});
+            top = bottom;
+        }
+        if (dc) ReleaseDC(detailPanel_, dc);
+        return top + Px(notificationsNextPage_ ? 42 : 8);
+    }
+
+    void DrawNotifications(HDC dc, const RECT& dirty, int right, int scroll) {
+        DrawPageHeading(dc, RECT{0, -scroll, right + DetailPadding(), Px(44) - scroll},
+                        Tr(L"Уведомления", L"Notifications"));
+        const auto text = GetSysColor(COLOR_WINDOWTEXT);
+        const int left = Px(53);
+        if (notifications_.empty()) {
+            const auto message = notificationsLoading_ ? Tr(L"Загрузка уведомлений…", L"Loading notifications…") :
+                !notificationsError_.empty() ? notificationsError_ : Tr(L"Уведомлений пока нет.", L"No notifications yet.");
+            TextAt(dc, font_, text, RECT{DetailPadding(), Px(52) - scroll, right, Px(94) - scroll}, message,
+                   PaneTextFlags);
+            return;
+        }
+        for (size_t i = 0; i < notificationRows_.size(); ++i) {
+            const auto& row = notificationRows_[i];
+            const int top = row.top - scroll;
+            if (top >= dirty.bottom) break;
+            if (row.bottom - scroll <= dirty.top) continue;
+            const auto& item = notifications_[i];
+            if (item.wasUnread && !highContrast_) {
+                const RECT highlight = {0, top, right + DetailPadding(), row.bottom - scroll};
+                SetDCBrushColor(dc, MixColor(GetSysColor(COLOR_WINDOW), catalogAccent_, 12));
+                FillRect(dc, &highlight, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            }
+            const auto icon = item.type == L"error" ? IDI_ERROR : item.type == L"warning" ? IDI_WARNING : IDI_INFORMATION;
+            DrawIconEx(dc, Px(12), top + Px(2), LoadIconW(nullptr, icon), Px(30), Px(30), 0, nullptr, DI_NORMAL);
+            const int titleBottom = top + row.titleHeight;
+            const int contentTop = titleBottom + Px(3);
+            const int contentBottom = contentTop + row.contentHeight;
+            TextAt(dc, notificationFont_, text, RECT{left, top, right, titleBottom}, item.title,
+                   PaneTextFlags);
+            TextAt(dc, font_, text, RECT{left, contentTop, right, contentBottom}, item.content,
+                   PaneTextFlags);
+            const auto secondary = GetSysColor(highContrast_ ? COLOR_WINDOWTEXT : COLOR_GRAYTEXT);
+            TextAt(dc, font_, secondary, RECT{left, contentBottom + Px(3), right, contentBottom + Px(19)},
+                   CatalogDate(item.created) + (item.wasUnread ? Tr(L"   •   Новое", L"   •   New") : L""));
+        }
+        if (notificationsLoading_ || !notificationsError_.empty()) {
+            const int top = notificationRows_.back().bottom - scroll;
+            const auto message = notificationsLoading_ ? Tr(L"Загрузка следующих уведомлений…", L"Loading more notifications…") :
+                notificationsError_ + Tr(L" Нажмите F5, чтобы повторить.", L" Press F5 to retry.");
+            TextAt(dc, font_, text, RECT{left, top, right, top + Px(38)}, message, PaneTextFlags);
+        }
+    }
+
     void DrawDetailPage(HDC dc, const RECT& dirty, int scroll) {
         FillRect(dc, &dirty, GetSysColorBrush(COLOR_WINDOW));
         SetBkMode(dc, TRANSPARENT);
         RECT client = {};
         GetClientRect(detailPanel_, &client);
         const int edge = client.right - GetSystemMetrics(SM_CXVSCROLL);
+        if (notificationsVisible_) {
+            DrawNotifications(dc, dirty, edge - DetailPadding(), scroll);
+            return;
+        }
         if (collectionsVisible_) {
             DrawCollections(dc, dirty, edge - DetailPadding(), scroll);
             return;
@@ -8772,6 +8940,8 @@ private:
                     return;
                 }
                 accountSession_ = {};
+                const bool wasShowingNotifications = notificationsVisible_;
+                CloseNotifications();
                 if (collectionsVisible_ && !collectionsOwner_) {
                     collectionFromOverview_ = false;
                     BackFromCollections();
@@ -8780,6 +8950,7 @@ private:
                 accountRestoreError_.clear();
                 ownReviews_.clear();
                 ResetReviewEditor();
+                if (wasShowingNotifications) Layout();
                 EndDialog(dialog, IDOK);
                 Status(warning.empty() ? Tr(L"Выполнен выход из LunaStore.", L"Signed out of LunaStore.") : warning);
             });
@@ -8946,26 +9117,17 @@ private:
         return false;
     }
 
-    void OpenAccountWebsite(int command) {
-        const auto website = ActiveServer().Website();
-        if (command == MyProfile) {
-            if (!accountSession_) Command(Account);
-            if (!accountSession_ || accountJob_) return;
-            Start<int>(accountJob_,
-                [session = accountSession_](const Transfer& transfer) {
-                    return Store().AccountProfileId(session, transfer);
-                },
-                [this](int id, const std::wstring& error) {
-                    if (!error.empty()) Status(error);
-                    else if (id > 0) ShowUserProfile(id, accountName_);
-                });
-            return;
-        }
-        if (website.empty()) {
-            Status(Tr(L"Укажите адрес сайта на вкладке «Сервер».", L"Set the website address on the Server tab."));
-            return;
-        }
-        OpenWebUrl(website + L"notifications.php");
+    void OpenMyProfile() {
+        if (!accountSession_) Command(Account);
+        if (!accountSession_ || accountJob_) return;
+        Start<int>(accountJob_,
+            [session = accountSession_](const Transfer& transfer) {
+                return Store().AccountProfileId(session, transfer);
+            },
+            [this](int id, const std::wstring& error) {
+                if (!error.empty()) Status(error);
+                else if (id > 0) ShowUserProfile(id, accountName_);
+            });
     }
 
     void Command(int command) {
@@ -9017,6 +9179,11 @@ private:
         case Up:
             if (downloadsVisible_) {
                 Command(Downloads);
+            } else if (notificationsVisible_) {
+                CloseNotifications();
+                Layout();
+                UpdateCommands();
+                SetFocus(ShowingDetails() ? detailPanel_ : home_ ? homePanel_ : tiles_);
             } else if (collectionsVisible_) {
                 BackFromCollections();
             } else if (profileId_) {
@@ -9057,6 +9224,10 @@ private:
             if (downloadsVisible_) {
                 InvalidateRect(downloads_, nullptr, FALSE);
                 UpdateDownloadButtons();
+            }
+            else if (notificationsVisible_) {
+                if (!notificationsError_.empty()) LoadNotificationPage();
+                else ShowNotifications();
             }
             else if (selectedCollection_.id) ShowCollection(selectedCollection_);
             else if (collectionsVisible_) ShowCollections(collectionsOwner_);
@@ -9100,8 +9271,10 @@ private:
             Command(Account);
             break;
         case MyProfile:
+            OpenMyProfile();
+            break;
         case Notifications:
-            OpenAccountWebsite(command);
+            ShowNotifications();
             break;
         case Collections:
             ShowCollections(0);
@@ -9195,6 +9368,7 @@ private:
     size_t nextScreenshot_ = 0;
     bool paintedApplication_ = false;
     HFONT font_ = nullptr, bold_ = nullptr, titleFont_ = nullptr;
+    HFONT notificationFont_ = nullptr;
     HFONT underline_ = nullptr, boldUnderline_ = nullptr, ratingFont_ = nullptr;
     HBITMAP ratingStars_ = nullptr;
     HTREEITEM hotCategory_ = nullptr;
@@ -9298,6 +9472,12 @@ private:
     bool distributionAscending_ = true;
     std::vector<HTREEITEM> categoryRows_;
     App app_;
+    bool notificationsVisible_ = false, notificationsLoading_ = false, notificationsReturnToDetail_ = false;
+    unsigned notificationsGeneration_ = 0;
+    int notificationsReturnScroll_ = 0, notificationsNextPage_ = 0;
+    std::vector<AccountNotification> notifications_;
+    std::vector<NotificationRow> notificationRows_;
+    std::wstring notificationsError_;
     bool collectionsVisible_ = false, collectionsLoading_ = false, collectionsReturnToDetail_ = false;
     unsigned collectionsGeneration_ = 0;
     int collectionsOwner_ = 0, collectionsReturnScroll_ = 0;

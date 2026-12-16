@@ -60,7 +60,7 @@ private:
     Response Fetch(const std::wstring& url, DWORD limit, HANDLE output,
                    const Transfer& transfer, const std::string& json = {}, LONGLONG offset = 0,
                    const std::string& validator = {}, bool acceptAnySuccess = false,
-                   JsonReply* accountReply = nullptr, AccountMethod method = AccountMethod::Post,
+                   JsonReply* accountReply = nullptr, AccountMethod method = AccountMethod::Get,
                    const std::string& access = {}) const;
     std::wstring directory_, language_;
 };

@@ -65,6 +65,11 @@ struct Page {
     bool hasNext = false;
 };
 
+struct AccountNotification {
+    std::wstring title, content, type, created;
+    bool wasUnread = false;
+};
+
 struct UserCollection {
     std::wstring title, description, created, updated;
     int appCount = 0;
@@ -118,6 +123,8 @@ public:
     std::vector<Platform> Platforms(const Transfer& transfer) const;
     std::vector<Category> Categories(const Transfer& transfer) const;
     std::vector<App> Apps(int category, const Transfer& transfer) const;
+    Page<AccountNotification> Notifications(int page, AccountSession& session, const Transfer& transfer) const;
+    bool MarkNotificationsRead(AccountSession& session, const Transfer& transfer) const;
     UserProfile Profile(int id, const Transfer& transfer) const;
     std::vector<UserCollection> Collections(int owner, AccountSession& session, const Transfer& transfer) const;
     std::vector<App> CollectionApps(int id, AccountSession& session, const Transfer& transfer) const;
@@ -136,6 +143,8 @@ public:
                           const Transfer& transfer) const;
 
 private:
+    JsonReply AccountRequest(AccountMethod method, const std::wstring& url, AccountSession& session,
+                             const Transfer& transfer) const;
     std::string ReadCollectionJson(const std::wstring& url, AccountSession& session, const Transfer& transfer) const;
     JsonReply ChangeReview(AccountMethod method, int id, const std::string& body,
                            AccountSession& session, const Transfer& transfer) const;
