@@ -1,107 +1,110 @@
 # LunaCatalog
 
-Клиент каталога LunaStore для Windows XP SP3 (x86), написанный на C++14 и Win32.
+LunaCatalog is a native desktop client for [LunaStore](https://lunastore.app/). It targets **Windows XP SP3 (32-bit x86)** and lets you browse the catalog, read reviews, choose compatible releases, and manage downloads from one window.
 
-Распакуйте архив сборки целиком и запустите `LunaCatalog.exe`. При запуске
-открывается главная страница с выбором редакции, приложениями месяца и разделами
-витрины LunaStore. Кнопка «Домой» возвращает на неё. Категории находятся слева,
-плитки Проводника — справа. Описание выбранной категории показано
-в разделе «Подробности». Двойной щелчок или Enter открывает приложение.
-В меню «Вид» можно включить карточки LunaStore с описаниями, кнопками
-«Открыть» и цветной шапкой категории.
-Ширина плиток и карточек фиксирована. При изменении размера окна меняется
-число столбцов.
-На странице приложения можно открыть скриншоты в отдельном окне и прочитать
-форматированное описание. Кнопка «Установить…» в шапке и в левой панели
-переводит к выбору дистрибуции. Кнопка «Сайт разработчика» открывает адрес из каталога.
-Выберите дистрибуцию и нажмите «Скачать…» для запуска загрузки или «Добавить в очередь»,
-чтобы отложить её. Пункт «Добавить в загрузки…» в контекстном меню приложения
-открывает выбор дистрибуции. Отложенные записи сохраняются между запусками.
-Чтобы запустить все ожидающие загрузки по очереди, нажмите «Загрузить» на странице «Загрузки».
-В разделе «Настройки → Дистрибуции» можно выбрать обработку по типу, только скачивание
-либо скачивание с открытием папки. По умолчанию LunaCatalog использует тип из LunaStore.
-Программы и установщики запускаются по очереди, а следующие файлы скачиваются в фоне.
-Если LunaStore указал путь внутри ZIP, архив распаковывается в отдельную папку рядом
-со скачанным файлом, после чего запускается указанный файл. Обычные файлы сохраняются
-в папку загрузок.
-Кнопка «Пауза» приостанавливает активную загрузку и очередь. «Продолжить» докачивает файл,
-если сервер подтверждает сохранённую часть. В остальных случаях скачивание начинается заново.
-В этом окне также можно отменить загрузку, повторить её или открыть папку. При совпадении имён подбирается свободное имя, а прерванная загрузка
-удаляется. Для обновления раздела нажмите F5.
+[Русская версия](README.ru.md)
 
-Клиент сразу показывает сохранённый список раздела и обновляет его в фоне.
-Языки интерфейса и каталога можно выбрать отдельно в настройках «Язык». Для интерфейса
-доступны русский и английский, смена применяется после перезапуска. Каталог
-перезагружается сразу на выбранном языке.
+## Run LunaCatalog
 
-Разделы главной страницы, категории и списки приложений хранятся в SQLite
-в папке `%LOCALAPPDATA%\LunaCatalog`. Русский каталог, скачанные изображения и
-история загрузок используют `catalog.sqlite3`. Для остальных языков списки
-хранятся отдельно, например в `catalog-en.sqlite3`. При неудачном обновлении
-сохраняется предыдущий список для выбранного языка. Сохранённые категории доступны без сети. Дополнительные страницы каталога запрашиваются
-пакетами через `POST /v3/batch/`. Сами иконки загружаются по возвращённым
-адресам, до четырёх одновременно. В настройках «Кэш» срок хранения списка, иконок,
-а также скриншотов и баннеров можно выбрать отдельно. По умолчанию записи хранятся
-бессрочно. Кнопка «Оптимизировать базу» удаляет просроченные записи и уплотняет
-файл SQLite.
+Extract the complete portable ZIP to a folder and run `LunaCatalog.exe`. Keep the supplied **32-bit `libcurl.dll`** next to the executable. For a regular installation, use the Windows installer built from the included Inno Setup script.
 
-Панель категорий берёт оформление панели задач Проводника из `ShellStyle.dll` активной темы Windows XP.
-Если нужный ресурс отсутствует, используется UxTheme. Наведите мышь на значок тулбара,
-чтобы увидеть название команды. Значок «Показать или скрыть категории»
-переключает боковую панель. Ширина панели фиксирована.
-Щелчок по заголовку «Категории» или «Подробности» сворачивает или разворачивает группу. Переход меняет высоту
-и прозрачность содержимого с учётом системной настройки визуальных эффектов.
+HTTPS uses the Windows certificate stores. The computer needs a correct date and time and trusted roots for the LunaStore instance and its media and download hosts. The client loads libcurl directly and needs no separate curl executable or CA bundle.
 
-Клиент использует публичный [LunaStore API V3](https://docs.lunastore.app/en/api/v3/).
-Платформы указаны в карточках и списках сборок. Требования скачиваемых программ
-зависят от выбранной дистрибуции.
+## Features
 
-## Сборка
+| Area | What you can do |
+| --- | --- |
+| Browse and search | Explore the home page, editor's picks, featured apps, and categories. Search by app name, filter by platform, and choose between Icons, List, Details, Details with larger icons, Explorer tiles, and LunaStore cards. |
+| App pages | See screenshots, formatted descriptions, requirements, ratings, reviews, and publisher profiles. Open the developer's website or copy the app link from the context menu. |
+| Releases and downloads | Choose a distribution by platform, version, or release date, and read its release notes. Start a download immediately or add it to a persistent queue. Pause, resume, cancel, retry, and open the download folder from the Downloads page. |
+| Handling downloaded files | Save files, open their folder, or follow the distribution type supplied by LunaStore. Executables and installers can run in sequence while later files download. For ZIP distributions with a configured entry point, LunaCatalog extracts the archive into a separate folder and launches that entry. A paused download resumes when the server accepts the saved range, otherwise it restarts. |
+| Account and reviews | Sign in with your LunaStore account, including a six-digit authenticator code when required. Set a star rating, write or update a review, and delete your own review directly from the app page. Sign-in survives restarts through a refresh token protected by Windows DPAPI for the current user. Signing out clears the stored token. |
+| Profiles and collections | Open publisher and reviewer profiles to see their avatar, bio, contacts, recent published apps, and public collections. **My collections** includes your private collections. Collection pages show creation and update dates and use your selected catalog view for their apps. The Notifications shortcut opens the LunaStore website. |
+| Settings and offline browsing | Choose English or Russian for the interface and select the catalog language separately. Browse cached categories and app lists while offline. Configure cache retention and the download folder. The Server tab accepts a compatible HTTPS instance and can check its API health. Server changes take effect after restart. |
 
-Для сборки в Linux требуются GNU Make и 32-битный кросс-компилятор MinGW-w64
-на MSVCRT.
+## Build directly on Windows
 
-```sh
-make -j CURL_INCLUDE=/path/to/curl/include
+For a single PowerShell command that builds the client, libcurl, OpenSSL, and zlib, see [Build LunaCatalog and its libraries on Windows](BUILD-WINDOWS.md).
+
+Use Windows PowerShell or a PowerShell tab in Windows Terminal. The build runs native Windows compiler executables from the standalone [WinLibs MinGW-w64 distribution](https://winlibs.com/).
+
+1. Download a **Win32 (i686), MSVCRT** archive from WinLibs, such as the GCC 14.2.0 MSVCRT release. Extract it to a folder such as `C:\Tools\winlibs`. Locate its `mingw32\bin` directory, which contains `i686-w64-mingw32-g++.exe`, `windres.exe`, and `mingw32-make.exe`.
+2. Unpack the [bundled curl source archive](third_party/curl/curl-8.20.0.tar.xz) for the release DLL. [curl license](third_party/curl/COPYING). The resulting `include` folder must contain `curl\curl.h`.
+3. In PowerShell, run the following from the project directory. Replace the example paths with your own.
+
+   ```powershell
+   Set-Location 'C:\src\lunacatalog'
+   $env:Path = 'C:\Tools\winlibs\mingw32\bin;' + $env:Path
+   $curlInclude = 'C:/src/curl-8.20.0/include'
+
+   i686-w64-mingw32-g++.exe -dumpmachine
+   New-Item -ItemType Directory -Force -Path obj, bin | Out-Null
+   mingw32-make.exe -j4 WINDRES=windres "CURL_INCLUDE=$curlInclude"
+   ```
+
+   The compiler should report `i686-w64-mingw32`. PowerShell creates the output directories ahead of time so the build can use the native Windows Make executable. For a clean rebuild after changing the toolchain or curl headers, delete the generated `obj` directory and rerun the commands.
+
+4. Place the XP-compatible `libcurl.dll` next to the newly built EXE. For example, copy it from an extracted LunaCatalog XP release.
+
+   ```powershell
+   Copy-Item 'C:\Downloads\LunaCatalog-XP-x86\libcurl.dll' '.\bin\libcurl.dll'
+   .\bin\LunaCatalog.exe
+   ```
+
+The same `bin\LunaCatalog.exe` and DLL can be staged for the [Windows installer](#build-the-installer-on-windows). To release for XP, use the [compatibility checks below](#libcurl-and-windows-xp-compatibility).
+
+## Cross-compile on Linux
+
+You need GNU Make and MinGW-w64 tools targeting Windows x86 with MSVCRT. On Debian or Ubuntu, install them with:
+
+```bash
+sudo apt install make gcc-mingw-w64-i686 g++-mingw-w64-i686 binutils-mingw-w64-i686
 ```
 
-По умолчанию Makefile ищет `i686-w64-mingw32-gcc`,
-`i686-w64-mingw32-g++` и `i686-w64-mingw32-windres`.
-При необходимости передайте пути через `CC`, `CXX` и `WINDRES`. Готовый файл появится
-в `bin/LunaCatalog.exe`. Для целевой системы задана версия Win32 5.1, библиотеки
-среды C++ подключены статически. Для пакета MinGW-w64 из Arch Linux
-добавьте `ARCH_MSVCRT=1` к команде сборки, чтобы выбрать системную MSVCRT.
-После смены библиотеки C выполните `make clean`.
+From the project directory, point the build at the `include` directory in the unpacked curl source tree:
 
-Укажите в `CURL_INCLUDE` путь к каталогу `include` из исходников
-[libcurl](https://curl.se/download.html). По умолчанию Makefile ищет заголовки
-в `third_party/curl/include`.
+```bash
+make -j4 CURL_INCLUDE=/path/to/curl-8.20.0/include
+```
 
-Рядом с `LunaCatalog.exe` нужна 32-битная `libcurl.dll` версии 8.6 или новее
-с OpenSSL и поддержкой Windows XP SP3. Для дистрибутива соберите DLL со
-статически подключёнными зависимостями и поддержкой Windows CryptoAPI.
-Сборка OpenSSL позволяет использовать TLS 1.2 на XP. Клиент проверяет
-сертификаты по системным хранилищам Windows. Для HTTPS нужны правильная дата
-и актуальные доверенные корни в Windows.
+For the Arch Linux MinGW-w64 toolchain, select system MSVCRT with the Makefile's `ARCH_MSVCRT` option:
 
-SQLite 3.50.4 собирается статически из исходников в `third_party/`.
+```bash
+make -j4 ARCH_MSVCRT=1 CURL_INCLUDE=/path/to/curl-8.20.0/include
+```
 
-Для разбора JSON используется [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0).
-Исходник и лицензия включены в `third_party/`. При распространении сборки с curl
-сохраняйте документы из папки `legal/` его релиза.
+Both commands build `bin/LunaCatalog.exe`. Copy the matching Windows x86 DLL beside it before running or packaging the client. The default compiler prefix is `i686-w64-mingw32-`, and the default curl include path is `third_party/curl/include`. This path must contain `curl/curl.h`. On Linux, run `make clean` before rebuilding with a different compiler, CRT, or curl header set.
 
-## Установщик для Windows XP
+### libcurl and Windows XP compatibility
 
-Распакуйте `LunaCatalog-XP-x86-installer-kit.zip`. Для сборки установщика
-из исходного дерева поместите актуальные `LunaCatalog.exe`, `libcurl.dll`, `README.md` и папки
-`legal/` и `patch/` с материалами сборки в `bin/installer-files`.
-Откройте `installer/LunaCatalog.iss` в Inno Setup 5.6.1 Unicode и соберите его, либо выполните
-`ISCC.exe installer\LunaCatalog.iss` из папки проекта. Результат появится в
-`bin/LunaCatalog-XP-x86-Setup.exe`.
+The application Makefile compiles against the curl headers and dynamically loads `libcurl.dll` from the executable directory. It does not build the DLL or require a curl import library. The runtime checks for **libcurl 8.6 or newer with OpenSSL**. Use an x86 build that supports XP SP3 and native Windows CA lookup with the OpenSSL backend. The LunaCatalog XP release uses libcurl 8.20.0 with OpenSSL 3.5.6 and zlib 1.3.1 linked into the DLL. Its `legal/` and `patch/` folders record the bundled components and [XP compatibility patches](https://github.com/lordmulder/cURL-build-win32).
 
-Установка требует прав администратора. По умолчанию программа размещается в
-`%ProgramFiles%\LunaCatalog` (в папке 32-битных программ на x64). Папку можно
-изменить в мастере. Установщик создаёт ярлык в меню «Пуск». Ярлык на рабочем
-столе включён по умолчанию, его можно отключить. В конце установки можно
-запустить LunaCatalog. Удаление выполняется через «Установку и удаление программ»,
-пользовательский кэш, настройки и скачанные файлы сохраняются.
+When preparing an XP release, inspect the imports of **both** binaries and run the packaged client on Windows XP SP3. Check startup and a live HTTPS catalog request. A DLL compiled for newer Windows releases can fail to load even when the executable itself targets XP.
+
+### Build the installer on Windows
+
+Use **Inno Setup 5.6.1 Unicode**, the version expected by [LunaCatalog.iss](installer/LunaCatalog.iss). Extract the installer kit, or stage the following under `bin/installer-files/` in the source tree:
+
+- The freshly built `LunaCatalog.exe`, the matching `libcurl.dll`, and `README.md`.
+- The `legal/` and `patch/` directories from the matching release payload.
+
+Open `installer\LunaCatalog.iss` in the Inno Setup compiler, or run this from the project directory with `ISCC.exe` on your `PATH`:
+
+```bat
+ISCC.exe installer\LunaCatalog.iss
+```
+
+The output is `bin\LunaCatalog-XP-x86-Setup.exe`. Setup requires administrator rights, installs to Program Files by default, creates a Start menu shortcut, and offers a desktop shortcut. Uninstalling leaves per-user settings, cache, and downloaded files in place.
+
+## Implementation and resources
+
+| Component | Role |
+| --- | --- |
+| C++14, Win32, Common Controls 6 | Native Unicode windows, dialogs, tree and list controls. GDI draws the custom buffered panels, and GDI+ decodes catalog images. See [the Windows manifest](res/lunacatalog.manifest). |
+| LunaStore API v3 and libcurl | The default API is `https://api.lunastore.app/v3/`. Related catalog data can be loaded together through the batch API. Images and distributions are fetched from the URLs supplied by the store. [LunaStore API documentation](https://docs.lunastore.app/en/api/v3/) |
+| SQLite 3.50.4 | Compiled from the vendored amalgamation. Stores catalog data, cached media, and download history and queue entries under `%LOCALAPPDATA%\LunaCatalog`. Catalog lists are separated by language, and alternate instances use separate cache namespaces. |
+| nlohmann/json 3.12.0, MD4C, and miniz | Vendored JSON parser, Markdown parser for formatted descriptions, and ZIP reader for distributions. See [third_party](third_party/). |
+| Windows shell and theme assets | The Explorer-style sidebar reads the active theme's `ShellStyle.dll` where available and uses UxTheme and system fallbacks. Some toolbar and action art comes from Windows shell resources, including `shell32.dll` and `shdocvw.dll`. |
+| Bundled artwork | [LunaCat.ico](LunaCat.ico) is the app and setup icon. [res/](res/) contains download icons, search arrows, the rating-star and account sprites, and the resource script. [installer/](installer/) contains the two setup wizard bitmaps. App icons, screenshots, banners, avatars, and collection previews come from the configured LunaStore instance. |
+
+Preserve the vendored license notices and the matching runtime's `legal/` and `patch/` directories when redistributing the release files.
