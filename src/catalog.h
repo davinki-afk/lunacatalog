@@ -70,11 +70,16 @@ struct AccountNotification {
     bool wasUnread = false;
 };
 
+struct AppCollectionMembership {
+    bool liked = false;
+    std::vector<int> collectionIds;
+};
+
 struct UserCollection {
     std::wstring title, description, created, updated;
     int appCount = 0;
-    bool isPublic = true;
-    int id = 0;
+    bool isPublic = true, isSystem = false;
+    int id = 0, ownerId = 0;
     std::vector<std::wstring> mosaic;
 };
 
@@ -126,6 +131,11 @@ public:
     Page<AccountNotification> Notifications(int page, AccountSession& session, const Transfer& transfer) const;
     bool MarkNotificationsRead(AccountSession& session, const Transfer& transfer) const;
     UserProfile Profile(int id, const Transfer& transfer) const;
+    AppCollectionMembership CollectionMembership(int appId, AccountSession& session, const Transfer& transfer) const;
+    void RemoveAppLike(int appId, AccountSession& session, const Transfer& transfer) const;
+    bool IsCollectionOwner(int owner, AccountSession& session, const Transfer& transfer) const;
+    void RemoveFromCollection(int collectionId, int appId, AccountSession& session, const Transfer& transfer) const;
+    void AddToCollection(int appId, int collectionId, AccountSession& session, const Transfer& transfer) const;
     std::vector<UserCollection> Collections(int owner, AccountSession& session, const Transfer& transfer) const;
     std::vector<App> CollectionApps(int id, AccountSession& session, const Transfer& transfer) const;
     AppDetails Details(int id, const Transfer& transfer) const;

@@ -539,10 +539,11 @@ std::vector<Distribution> ReadBuildPages(const Http& http, const std::wstring& p
 }
 
 static UserCollection ReadCollection(const Json& item) {
+    const auto owner = item.find("owner");
     UserCollection collection{String(item, "title"), String(item, "description"),
                               String(item, "created_at"), String(item, "updated_at"),
-                              item.value("items_count", 0), item.value("is_public", true),
-                              item.value("id", 0), {}};
+                              item.value("items_count", 0), item.value("is_public", true), item.value("is_system", false),
+                              item.value("id", 0), owner != item.end() && owner->is_object() ? owner->value("id", 0) : 0, {}};
     const auto icons = item.find("mosaic_icons");
     if (icons != item.end() && icons->is_array()) {
         for (const auto& icon : *icons) {
@@ -608,6 +609,49 @@ std::vector<App> Store::CollectionApps(int id, AccountSession& session, const Tr
         if (!page.hasNext || WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) return apps;
         offset += static_cast<int>(page.items.size());
     }
+}
+
+AppCollectionMembership Store::CollectionMembership(int appId, AccountSession& session, const Transfer& transfer) const {
+    const auto reply = AccountRequest(AccountMethod::Get, ApiBase() + AppPath(appId), session, transfer);
+    if (reply.status != 200)
+        throw std::wstring(Tr(L"Не удалось проверить, в каких коллекциях есть приложение.",
+                              L"Could not check the application's collection membership."));
+    const auto data = Json::parse(reply.body);
+    return {data.at("is_liked").get<bool>(), data.at("collection_ids").get<std::vector<int>>()};
+}
+
+void Store::RemoveAppLike(int appId, AccountSession& session, const Transfer& transfer) const {
+    const auto reply = AccountRequest(AccountMethod::Delete, ApiBase() + L"me/likes/" + std::to_wstring(appId) + L"/",
+                                      session, transfer);
+    if (reply.status != 204 && reply.status != 200)
+        throw std::wstring(Tr(L"Не удалось убрать приложение из «Понравившихся». HTTP ",
+                              L"Could not remove the application from Liked apps. HTTP ")) + std::to_wstring(reply.status);
+}
+
+bool Store::IsCollectionOwner(int owner, AccountSession& session, const Transfer& transfer) const {
+    const auto reply = AccountRequest(AccountMethod::Get, ApiBase() + L"me/", session, transfer);
+    if (reply.status != 200)
+        throw std::wstring(Tr(L"Не удалось проверить владельца коллекции.", L"Could not verify collection ownership."));
+    return Json::parse(reply.body).at("id").get<int>() == owner;
+}
+
+void Store::RemoveFromCollection(int collectionId, int appId, AccountSession& session, const Transfer& transfer) const {
+    const auto path = L"collections/" + std::to_wstring(collectionId) + L"/apps/" + std::to_wstring(appId) + L"/";
+    const auto reply = AccountRequest(AccountMethod::Delete, ApiBase() + path, session, transfer);
+    if (reply.status != 204 && reply.status != 200)
+        throw std::wstring(Tr(L"Не удалось удалить приложение из коллекции. HTTP ",
+                              L"Could not remove the application from the collection. HTTP ")) + std::to_wstring(reply.status);
+}
+
+void Store::AddToCollection(int appId, int collectionId, AccountSession& session, const Transfer& transfer) const {
+    if (!session) throw std::wstring(Tr(L"Войдите в аккаунт.", L"Sign in to your account."));
+    const auto app = std::to_wstring(appId) + L"/";
+    const auto path = collectionId > 0 ? L"collections/" + std::to_wstring(collectionId) + L"/apps/" + app :
+                                         L"me/likes/" + app;
+    const auto reply = AccountRequest(AccountMethod::Put, ApiBase() + path, session, transfer);
+    if (reply.status != 200)
+        throw std::wstring(Tr(L"Не удалось добавить приложение в коллекцию. HTTP ",
+                              L"Could not add the application to the collection. HTTP ")) + std::to_wstring(reply.status);
 }
 
 std::vector<UserCollection> Store::Collections(int owner, AccountSession& session, const Transfer& transfer) const {

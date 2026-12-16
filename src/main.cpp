@@ -34,7 +34,7 @@ using namespace luna;
 
 enum Control {
     Back = 100, Refresh, Open, Save, CancelDownload, Exit,
-    Categories, Tiles, Builds, ToggleCategories, ExplorerTiles, StoreCards, ViewMenu, Up, Forward, Home, Downloads, DownloadList, DownloadStop, DownloadRetry, DownloadFolder, Install, DeveloperSite, About, Settings, DownloadHistoryMenu, DownloadHistoryRemove, DownloadHistoryClear, QueueDistribution, DownloadStart, AddToDownloads, DownloadPause, CatalogSearch, RunCatalogSearch, CatalogIcons, CatalogList, CatalogDetails, CatalogDetailsLarge, CopyAppLink, Account, ReviewStars, ReviewTextEdit, ReviewSave, ReviewDelete, ReviewSignIn, MyProfile, Notifications, Collections
+    Categories, Tiles, Builds, ToggleCategories, ExplorerTiles, StoreCards, ViewMenu, Up, Forward, Home, Downloads, DownloadList, DownloadStop, DownloadRetry, DownloadFolder, Install, DeveloperSite, About, Settings, DownloadHistoryMenu, DownloadHistoryRemove, DownloadHistoryClear, QueueDistribution, DownloadStart, AddToDownloads, DownloadPause, CatalogSearch, RunCatalogSearch, CatalogIcons, CatalogList, CatalogDetails, CatalogDetailsLarge, CopyAppLink, Account, ReviewStars, ReviewTextEdit, ReviewSave, ReviewDelete, ReviewSignIn, MyProfile, Notifications, Collections, AddDefaultCollection, PickCollections
 };
 
 constexpr UINT_PTR PollTimer = 1;
@@ -1210,6 +1210,10 @@ private:
             return false;
         detailBar_ = ControlWindow(L"SCROLLBAR", Tr(L"Прокрутка приложения", L"Scroll application"), WS_VISIBLE | SBS_VERT, 0, 0, detailPanel_);
         detailInstall_ = ControlWindow(L"BUTTON", Tr(L"Установить…", L"Install…"), WS_CLIPSIBLINGS | WS_TABSTOP | BS_OWNERDRAW, Install, 0, detailPanel_);
+        detailAddCollection_ = ControlWindow(L"BUTTON", Tr(L"Добавить", L"Add"),
+            WS_CLIPSIBLINGS | WS_TABSTOP | BS_OWNERDRAW, AddDefaultCollection, 0, detailPanel_);
+        detailPickCollections_ = ControlWindow(L"BUTTON", Tr(L"в коллекцию", L"to collection"),
+            WS_CLIPSIBLINGS | WS_TABSTOP | BS_OWNERDRAW, PickCollections, 0, detailPanel_);
         reviewStars_ = ControlWindow(L"BUTTON", Tr(L"Ваша оценка", L"Your rating"),
                                      WS_CLIPSIBLINGS | WS_TABSTOP | BS_OWNERDRAW, ReviewStars, 0, detailPanel_);
         reviewText_ = ControlWindow(L"EDIT", L"", WS_CLIPSIBLINGS | WS_TABSTOP | WS_VSCROLL |
@@ -1259,8 +1263,8 @@ private:
             if (const auto* bytes = static_cast<const char*>(LockResource(loaded)))
                 paneAccountIcons_ = PictureBitmap(std::string(bytes, SizeofResource(instance_, accountIcons)), 24, 650);
         }
-        for (auto control : {detailInstall_, reviewStars_, reviewText_, reviewSave_, reviewDelete_, reviewSignIn_}) {
-            if (!SetWindowSubclass(control, DetailChildDispatch, 1, reinterpret_cast<DWORD_PTR>(this)))
+        for (auto control : {detailInstall_, detailAddCollection_, detailPickCollections_, reviewStars_, reviewText_, reviewSave_, reviewDelete_, reviewSignIn_}) {
+            if (!control || !SetWindowSubclass(control, DetailChildDispatch, 1, reinterpret_cast<DWORD_PTR>(this)))
                 return false;
         }
         reviewTips_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP,
@@ -1738,6 +1742,7 @@ private:
         SendMessageW(toolbar_, TB_SETBITMAPSIZE, 0, MAKELPARAM(size, size));
         SendMessageW(toolbar_, TB_SETBUTTONSIZE, 0, MAKELPARAM(Px(32), Px(36)));
         const int cancelIcon = icon(10, 240);
+        removeIconIndex_ = cancelIcon;
         if (cancelIcon >= 0) reviewDeleteIcon_ = ImageList_GetIcon(toolbarImages_, cancelIcon, ILD_TRANSPARENT);
         const TBBUTTON buttons[] = {
             {icon(0, 255), Back, 0, BTNS_AUTOSIZE | BTNS_SHOWTEXT,
@@ -2010,6 +2015,8 @@ private:
         RefreshDownloadTheme();
         UpdateMenuBackground(true);
         detailInstallSnapshot_.Invalidate();
+        detailAddCollectionSnapshot_.Invalidate();
+        detailPickCollectionsSnapshot_.Invalidate();
         reviewStarsSnapshot_.Invalidate();
         reviewSaveSnapshot_.Invalidate();
         reviewDeleteSnapshot_.Invalidate();
@@ -2654,6 +2661,39 @@ private:
         }
     }
 
+    void DrawRemoveMark(HDC dc, int x, int y, int width, int height) const {
+        if (toolbarImages_ && removeIconIndex_ >= 0) {
+            IMAGELISTDRAWPARAMS image = {};
+            image.cbSize = IMAGELISTDRAWPARAMS_V3_SIZE;
+            image.himl = toolbarImages_;
+            image.i = removeIconIndex_;
+            image.hdcDst = dc;
+            image.x = x;
+            image.y = y;
+            image.cx = width;
+            image.cy = height;
+            image.rgbBk = CLR_NONE;
+            image.rgbFg = CLR_DEFAULT;
+            image.fStyle = ILD_TRANSPARENT | ILD_SCALE;
+            if (ImageList_DrawIndirect(&image)) return;
+        }
+        const auto color = highContrast_ ? GetSysColor(COLOR_WINDOWTEXT) : RGB(210, 32, 24);
+        const auto pen = CreatePen(PS_SOLID, Px(1), color);
+        if (!pen) return;
+        const auto oldPen = SelectObject(dc, pen);
+        const int inset = Px(3);
+        const int left = x + inset, right = x + width - inset - 1;
+        const int top = y + inset, bottom = y + height - inset - 1;
+        MoveToEx(dc, left, top, nullptr);
+        LineTo(dc, right, bottom);
+        MoveToEx(dc, right, top, nullptr);
+        LineTo(dc, left, bottom);
+        SetPixelV(dc, right, bottom, color);
+        SetPixelV(dc, left, bottom, color);
+        SelectObject(dc, oldPen);
+        DeleteObject(pen);
+    }
+
     void DrawDetailAction(HDC dc, const RECT& row, UINT state, bool hot, HWND action) const {
         const bool disabled = (state & ODS_DISABLED) != 0;
         const bool pressed = !disabled && (state & ODS_SELECTED) != 0;
@@ -2666,12 +2706,8 @@ private:
         const int x = row.left + (install ? 0 : Px(3)) + shift;
         const int y = row.top + (row.bottom - row.top - height) / 2 + shift;
         if (remove) {
-            if (reviewDeleteIcon_) DrawPaneLinkIcon(dc, reviewDeleteIcon_, x, y, width, height, disabled);
-            else {
-                RECT box = {x, y, x + width, y + height};
-                TextAt(dc, bold_, GetSysColor(disabled ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT), box,
-                       L"×", DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
-            }
+            if (reviewDeleteIcon_) DrawIconEx(dc, x, y, reviewDeleteIcon_, width, height, 0, nullptr, DI_NORMAL);
+            else DrawRemoveMark(dc, x, y, width, height);
         } else if (disabled && !install && installArrow_) {
             PaintBuffer buffer;
             const RECT glyph = {x, y, x + width, y + height};
@@ -3174,9 +3210,43 @@ private:
         TextAt(dc, font_, secondary, RECT{x, name.bottom + Px(13), right, name.bottom + Px(26)}, app.platforms);
     }
 
+    RECT CollectionRemoveRect(int row) const {
+        RECT bounds = {};
+        const auto view = ListView_GetView(tiles_);
+        if (view == LV_VIEW_TILE ? !TileRect(row, bounds) : !ListView_GetItemRect(tiles_, row, &bounds, LVIR_BOUNDS))
+            return {};
+        const int size = Px(16);
+        if (view == LV_VIEW_DETAILS) {
+            RECT heading = {};
+            if (Header_GetItemRect(ListView_GetHeader(tiles_), 0, &heading)) {
+                MapWindowPoints(ListView_GetHeader(tiles_), tiles_, reinterpret_cast<POINT*>(&heading), 2);
+                bounds.right = heading.right;
+            }
+        }
+        const int right = bounds.right - Px(2);
+        const int top = view == LV_VIEW_ICON || view == LV_VIEW_TILE ? bounds.top + Px(2) :
+            bounds.top + (bounds.bottom - bounds.top - size) / 2;
+        return {right - size, top, right, top + size};
+    }
+
+    void DrawCollectionRemove(HDC dc, int row) const {
+        if (!collectionEditing_ || !CanEditCollection()) return;
+        const auto bounds = CollectionRemoveRect(row);
+        if (IsRectEmpty(&bounds)) return;
+        FillRect(dc, &bounds, GetSysColorBrush(COLOR_WINDOW));
+        DrawRemoveMark(dc, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top);
+    }
+
     LRESULT DrawTile(const NMCUSTOMDRAW& draw) const {
-        if (ListView_GetView(tiles_) != LV_VIEW_TILE) return CDRF_DODEFAULT;
+        const bool tile = ListView_GetView(tiles_) == LV_VIEW_TILE;
+        const bool editing = collectionEditing_ && CanEditCollection();
+        if (!tile && !editing) return CDRF_DODEFAULT;
         if (draw.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+        if (!tile) {
+            if (draw.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYPOSTPAINT;
+            if (draw.dwDrawStage == CDDS_ITEMPOSTPAINT) DrawCollectionRemove(draw.hdc, static_cast<int>(draw.dwItemSpec));
+            return CDRF_DODEFAULT;
+        }
         if (draw.dwDrawStage != CDDS_ITEMPREPAINT || draw.dwItemSpec >= TileApps().size())
             return CDRF_DODEFAULT;
         const auto index = static_cast<int>(draw.dwItemSpec);
@@ -3190,6 +3260,7 @@ private:
         const bool selected = (ListView_GetItemState(tiles_, index, LVIS_SELECTED) & LVIS_SELECTED) != 0;
         if (!StoreCardsView()) {
             DrawExplorerTile(draw.hdc, index, card, selected);
+            DrawCollectionRemove(draw.hdc, index);
             RestoreDC(draw.hdc, saved);
             return CDRF_SKIPDEFAULT;
         }
@@ -3198,6 +3269,7 @@ private:
         item.iItem = index;
         const int icon = ListView_GetItem(tiles_, &item) ? item.iImage : -1;
         DrawStoreCard(draw.hdc, card, TileApps()[index], selected, nullptr, icon);
+        DrawCollectionRemove(draw.hdc, index);
         RestoreDC(draw.hdc, saved);
         return CDRF_SKIPDEFAULT;
     }
@@ -3312,6 +3384,8 @@ private:
         if (changed || downloadJob_) UpdateCommands();
         else if (downloadCompletedAt_) UpdateStatusProgress();
         MaybeLoadMoreNotifications();
+        if (!appLikeLookupAttempted_) LoadAppLike();
+        if (!collectionOwnerChecked_) CheckCollectionOwner();
         PrefetchIcons();
     }
 
@@ -3341,6 +3415,9 @@ private:
         const bool canInstall = ShowingApplication() && std::any_of(builds_.begin(), builds_.end(),
             [](const Distribution& item) { return !item.url.empty(); });
         SetEnabled(detailInstall_, canInstall);
+        SetEnabled(detailAddCollection_, ShowingApplication() && !accountJob_);
+        SetEnabled(detailPickCollections_, ShowingApplication() && !accountJob_);
+        UpdateReviewCommands();
         const bool canOpenWebsite = ShowingApplication() && IsWebUrl(app_.developerSite);
         const bool paneLinksChanged = (IsWindowEnabled(paneInstall_) != FALSE) != canInstall ||
                                       (IsWindowEnabled(paneWebsite_) != FALSE) != canOpenWebsite;
@@ -4570,7 +4647,8 @@ private:
     }
 
     void OpenApp(int row = -1) {
-        if (downloadsVisible_ || notificationsVisible_ || (!selectedCollection_.id && (detail_ || home_))) return;
+        if (downloadsVisible_ || notificationsVisible_ || (collectionEditing_ && CanEditCollection()) ||
+            (!selectedCollection_.id && (detail_ || home_))) return;
         if (row < 0) row = ListView_GetNextItem(tiles_, -1, LVNI_SELECTED);
         if (row < 0 || static_cast<size_t>(row) >= TileApps().size()) return;
         const App app = TileApps()[row];
@@ -4641,6 +4719,7 @@ private:
         detailScroll_ = 0;
         paneScroll_ = 0;
         app_ = app;
+        ResetAppLike();
         reviewDraftDirty_ = false;
         reviewMessage_.clear();
         LoadDetailMedia();
@@ -4857,6 +4936,7 @@ private:
     void ClearSelectedCollection() {
         if (!selectedCollection_.id) return;
         selectedCollection_ = {};
+        collectionOwned_ = collectionOwnerChecked_ = collectionEditing_ = false;
         collectionApps_.clear();
         RebuildTiles();
     }
@@ -4881,6 +4961,8 @@ private:
         collectionsLoading_ = true;
         collectionsError_.clear();
         selectedCollection_ = selected;
+        collectionOwned_ = collectionOwnerChecked_ = own;
+        collectionEditing_ = false;
         collectionApps_.clear();
         RebuildTiles();
         detailScroll_ = 0;
@@ -4907,6 +4989,72 @@ private:
         Layout();
         UpdateCommands();
         SetFocus(detailPanel_);
+    }
+
+    bool CanEditCollection() const {
+        return selectedCollection_.id > 0 && collectionOwned_ && accountSession_ &&
+               !downloadsVisible_ && !notificationsVisible_;
+    }
+
+    void CheckCollectionOwner() {
+        if (!selectedCollection_.id || selectedCollection_.ownerId <= 0 ||
+            !accountSession_ || accountJob_ || downloadsVisible_ || notificationsVisible_) return;
+        collectionOwnerChecked_ = true;
+        const auto generation = collectionsGeneration_;
+        StartAccountRead<bool>(
+            [owner = selectedCollection_.ownerId](AccountSession& session, const Transfer& transfer) {
+                return Store().IsCollectionOwner(owner, session, transfer);
+            },
+            [this, generation](bool owned, const std::wstring& error) {
+                if (generation != collectionsGeneration_) return;
+                collectionOwned_ = error.empty() && owned;
+                InvalidateDetailCanvas();
+            });
+    }
+
+    void ToggleCollectionEditing() {
+        if (!CanEditCollection()) return;
+        collectionEditing_ = !collectionEditing_;
+        InvalidateDetailCanvas();
+        InvalidateRect(tiles_, nullptr, FALSE);
+        UpdateCommands();
+    }
+
+    void RemoveCollectionApp(int index) {
+        if (!CanEditCollection() || !collectionEditing_ || accountJob_ ||
+            index < 0 || static_cast<size_t>(index) >= collectionApps_.size()) return;
+        const int appId = collectionApps_[index].id;
+        const int collectionId = selectedCollection_.id;
+        const auto generation = collectionsGeneration_;
+        StartAccountRead<bool>(
+            [appId, collectionId](AccountSession& session, const Transfer& transfer) {
+                Store().RemoveFromCollection(collectionId, appId, session, transfer);
+                return true;
+            },
+            [this, generation, appId, collectionId](bool, const std::wstring& error) {
+                if (!error.empty()) {
+                    Status(error);
+                    return;
+                }
+                if (generation != collectionsGeneration_) return;
+                const auto removed = std::find_if(collectionApps_.begin(), collectionApps_.end(),
+                    [appId](const App& app) { return app.id == appId; });
+                if (removed == collectionApps_.end()) return;
+                const int row = static_cast<int>(removed - collectionApps_.begin());
+                StopIcons();
+                iconCursor_ = 0;
+                collectionApps_.erase(removed);
+                ListView_DeleteItem(tiles_, row);
+                const auto decrement = [collectionId](UserCollection& collection) {
+                    if (collection.id == collectionId && collection.appCount > 0) --collection.appCount;
+                };
+                decrement(selectedCollection_);
+                for (auto& collection : userCollections_) decrement(collection);
+                for (auto& collection : profile_.collections) decrement(collection);
+                Layout();
+                InvalidateRect(tiles_, nullptr, FALSE);
+                Status(Tr(L"Приложение удалено из коллекции.", L"Application removed from the collection."));
+            });
     }
 
     template<class Items, class Load, class Finish>
@@ -5114,8 +5262,38 @@ private:
         return DefSubclassProc(control, message, wParam, lParam);
     }
 
+    void DrawCollectionAction(HDC dc, RECT bounds, HWND control, UINT state, bool hot) {
+        FillRect(dc, &bounds, GetSysColorBrush(COLOR_WINDOW));
+        const bool disabled = (state & ODS_DISABLED) != 0;
+        const bool add = control == detailAddCollection_;
+        const bool remove = add && appLikeKnown_ && appLiked_;
+        const auto color = disabled ? GetSysColor(COLOR_GRAYTEXT) :
+            add ? (highContrast_ ? GetSysColor(hot ? COLOR_HOTLIGHT : COLOR_WINDOWTEXT) :
+                   hot ? (remove ? RGB(174, 26, 26) : RGB(0, 118, 42)) : GetSysColor(COLOR_WINDOWTEXT)) :
+            hot ? GetSysColor(COLOR_HOTLIGHT) : CatalogTitleColor();
+        SetBkMode(dc, TRANSPARENT);
+        if (add) {
+            const int x = bounds.left + Px(5);
+            const int y = bounds.top + (bounds.bottom - bounds.top - Px(16)) / 2;
+            if (remove) {
+                DrawRemoveMark(dc, x, y, Px(16), Px(16));
+            } else {
+                DrawAccountTreeIcon(dc, 2, x, y, Px(16), Px(16));
+            }
+            bounds.left += Px(26);
+        }
+        TextAt(dc, add ? bold_ : underline_, color, bounds, ControlText(control),
+               DT_SINGLELINE | DT_VCENTER | (add ? DT_LEFT : DT_CENTER) | DT_END_ELLIPSIS | DT_NOPREFIX);
+        if ((state & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS) {
+            InflateRect(&bounds, -Px(2), -Px(2));
+            DrawFocusRect(dc, &bounds);
+        }
+    }
+
     PaintSnapshot* DetailButtonSnapshot(HWND control) {
         if (control == detailInstall_) return &detailInstallSnapshot_;
+        if (control == detailAddCollection_) return &detailAddCollectionSnapshot_;
+        if (control == detailPickCollections_) return &detailPickCollectionsSnapshot_;
         if (control == reviewStars_) return &reviewStarsSnapshot_;
         if (control == reviewSave_) return &reviewSaveSnapshot_;
         if (control == reviewDelete_) return &reviewDeleteSnapshot_;
@@ -5132,6 +5310,8 @@ private:
                 DrawReviewStars(target, bounds.left, bounds.top + Px(2), reviewRating_);
                 if ((state & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS)
                     DrawFocusRect(target, &bounds);
+            } else if (control == detailAddCollection_ || control == detailPickCollections_) {
+                DrawCollectionAction(target, bounds, control, state, hot);
             } else {
                 DrawDetailAction(target, bounds, state, hot, control);
             }
@@ -5329,7 +5509,8 @@ private:
             const POINT hit = {point.x, point.y + self.detailScroll_};
             if (self.notificationsVisible_) return 0;
             if (self.collectionsVisible_) {
-                if (const auto* collection = self.CollectionAt(hit)) self.ShowCollection(*collection);
+                if (self.CollectionEditAt(hit)) self.ToggleCollectionEditing();
+                else if (const auto* collection = self.CollectionAt(hit)) self.ShowCollection(*collection);
                 return 0;
             }
             if (const auto* row = self.ProfileRowAt(hit)) {
@@ -5380,7 +5561,7 @@ private:
                 if (self.notificationsVisible_) break;
                 point.y += self.detailScroll_;
                 if (self.collectionsVisible_) {
-                    if (self.CollectionAt(point)) {
+                    if (self.CollectionEditAt(point) || self.CollectionAt(point)) {
                         SetCursor(LoadCursorW(nullptr, IDC_HAND));
                         return TRUE;
                     }
@@ -5493,6 +5674,9 @@ private:
         std::vector<DetailPlacement> controls = {
             {detailInstall_, Px(90), Px(88) - scroll, Px(128), Px(24), true}
         };
+        const int collectionX = right - padding - Px(88);
+        controls.push_back({detailAddCollection_, collectionX, Px(11) - scroll, Px(88), Px(24), true});
+        controls.push_back({detailPickCollections_, collectionX, Px(35) - scroll, Px(88), Px(21), true});
         const bool showRating = HasReviewSection();
         const bool canReview = showRating && static_cast<bool>(accountSession_);
         controls.push_back({reviewStars_, reviewRatingX_, reviewRatingY_ - scroll, Px(80), Px(20), showRating});
@@ -6131,6 +6315,18 @@ private:
         RestoreDC(dc, saved);
     }
 
+    RECT CollectionEditRect(int right, int scroll) const {
+        return {right - Px(102), Px(14) - scroll, right, Px(37) - scroll};
+    }
+
+    bool CollectionEditAt(POINT point) const {
+        if (!CanEditCollection()) return false;
+        RECT client = {};
+        GetClientRect(detailPanel_, &client);
+        const auto bounds = CollectionEditRect(client.right - GetSystemMetrics(SM_CXVSCROLL) - DetailPadding(), 0);
+        return PtInRect(&bounds, point) != FALSE;
+    }
+
     void DrawCollections(HDC dc, const RECT& dirty, int right, int scroll) {
         const int left = DetailPadding();
         const auto text = GetSysColor(COLOR_WINDOWTEXT);
@@ -6139,7 +6335,13 @@ private:
             const int bottom = collectionAppsTop_ + y;
             const int dates = bottom - Px(64);
             const auto muted = GetSysColor(highContrast_ ? COLOR_WINDOWTEXT : COLOR_GRAYTEXT);
-            TextAt(dc, titleFont_, text, RECT{left, y + Px(10), right, y + Px(41)}, selectedCollection_.title);
+            const auto edit = CollectionEditRect(right, scroll);
+            const bool canEdit = CanEditCollection();
+            TextAt(dc, titleFont_, text, RECT{left, y + Px(10), canEdit ? edit.left : right, y + Px(41)}, selectedCollection_.title);
+            if (canEdit)
+                TextAt(dc, underline_, CatalogTitleColor(), edit,
+                       collectionEditing_ ? Tr(L"Готово", L"Done") : Tr(L"Редактировать", L"Edit"),
+                       DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_NOPREFIX);
             TextAt(dc, font_, text, RECT{left, y + Px(44), right, dates},
                    selectedCollection_.description, DT_WORDBREAK | DT_NOPREFIX);
             TextAt(dc, font_, muted, RECT{left, dates, right, dates + Px(17)},
@@ -6303,9 +6505,10 @@ private:
         else DrawIconEx(dc, left + Px(8), Px(19) - scroll, LoadIconW(nullptr, IDI_APPLICATION),
                         Px(48), Px(48), 0, nullptr, DI_NORMAL);
         const int titleX = Px(90);
+        const int titleRight = (std::max)(titleX, right - Px(96));
         const int y = -scroll;
-        TextAt(dc, titleFont_, textColor, RECT{titleX, y + Px(11), right, y + Px(41)}, app_.title);
-        TextAt(dc, font_, textColor, RECT{titleX, y + Px(42), right, y + Px(59)},
+        TextAt(dc, titleFont_, textColor, RECT{titleX, y + Px(11), titleRight, y + Px(41)}, app_.title);
+        TextAt(dc, font_, textColor, RECT{titleX, y + Px(42), titleRight, y + Px(59)},
                app_.slogan.empty() ? app_.version : app_.slogan);
         const auto author = DetailAuthorText();
         const auto publisher = DetailPublisherText();
@@ -8698,6 +8901,17 @@ private:
             }
             InvalidateRect(pane_, nullptr, FALSE);
         }
+        if (header.hwndFrom == tiles_ && header.code == NM_CLICK && collectionEditing_ && CanEditCollection()) {
+            const auto& click = reinterpret_cast<const NMITEMACTIVATE&>(header);
+            for (int i = 0; i < static_cast<int>(collectionApps_.size()); ++i) {
+                const auto bounds = CollectionRemoveRect(i);
+                if (PtInRect(&bounds, click.ptAction)) {
+                    RemoveCollectionApp(i);
+                    break;
+                }
+            }
+            return;
+        }
         if (header.hwndFrom == tiles_ && header.code == NM_CLICK && StoreCardsView() && ListView_GetView(tiles_) == LV_VIEW_TILE) {
             const auto& click = reinterpret_cast<const NMITEMACTIVATE&>(header);
             RECT card;
@@ -8969,6 +9183,11 @@ private:
     }
 
     void ResetReviewEditor() {
+        ResetAppLike();
+        if (!accountSession_ && collectionOwnerChecked_) {
+            collectionOwned_ = collectionOwnerChecked_ = collectionEditing_ = false;
+            InvalidateRect(tiles_, nullptr, FALSE);
+        }
         reviewDraftDirty_ = false;
         reviewMessage_.clear();
         SyncReviewEditor();
@@ -8988,6 +9207,11 @@ private:
             InvalidateDetailControl(reviewStars_);
             InvalidateDetailControl(reviewText_);
         }
+        UpdateReviewCommands();
+    }
+
+    void UpdateReviewCommands() {
+        if (!reviewStars_) return;
         const bool editing = accountSession_ && !accountJob_;
         const bool canSave = editing && app_.allowReviews;
         SetEnabled(reviewStars_, canSave);
@@ -9117,6 +9341,215 @@ private:
         return false;
     }
 
+    struct CollectionPicker {
+        Window& window;
+        int app;
+        std::vector<UserCollection> collections;
+        std::vector<int> savedIds;
+        bool busy = false;
+
+        bool IsSaved(int row) const {
+            if (row < 0 || static_cast<size_t>(row) >= collections.size()) return false;
+            return std::find(savedIds.begin(), savedIds.end(), collections[row].id) != savedIds.end();
+        }
+    };
+
+    static INT_PTR CALLBACK CollectionPickerDispatch(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
+        if (message == WM_INITDIALOG) {
+            auto* picker = reinterpret_cast<CollectionPicker*>(lParam);
+            SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(picker));
+            picker->window.LoadCollectionPicker(dialog, *picker);
+            return TRUE;
+        }
+        auto* picker = reinterpret_cast<CollectionPicker*>(GetWindowLongPtrW(dialog, DWLP_USER));
+        if (!picker) return FALSE;
+        if (message == WM_CLOSE || (message == WM_COMMAND && LOWORD(wParam) == IDCANCEL)) {
+            if (!picker->busy) EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+        if (message == WM_COMMAND && LOWORD(wParam) == IDOK) {
+            if (!picker->busy) picker->window.SaveCollectionPicker(dialog, *picker);
+            return TRUE;
+        }
+        return FALSE;
+    }
+
+    void LoadCollectionPicker(HWND dialog, CollectionPicker& picker) {
+        SetWindowTextW(dialog, Tr(L"Добавить в коллекции", L"Add to collections"));
+        SetDlgItemTextW(dialog, IDOK, Tr(L"Сохранить", L"Save"));
+        SetDlgItemTextW(dialog, IDCANCEL, Tr(L"Отмена", L"Cancel"));
+        SetDlgItemTextW(dialog, IDC_COLLECTION_STATUS, Tr(L"Загрузка коллекций…", L"Loading collections…"));
+        const auto list = GetDlgItem(dialog, IDC_COLLECTION_LIST);
+        ListView_SetExtendedListViewStyle(list, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+        RECT client = {};
+        GetClientRect(list, &client);
+        AddColumn(list, 0, L"", 1);
+        ListView_SetColumnWidth(list, 0, client.right - GetSystemMetrics(SM_CXVSCROLL));
+        EnableWindow(GetDlgItem(dialog, IDOK), FALSE);
+        picker.busy = true;
+        using PickerData = std::pair<std::vector<UserCollection>, AppCollectionMembership>;
+        StartAccountRead<PickerData>(
+            [app = picker.app, language = languagePreferences_.catalog](AccountSession& session, const Transfer& transfer) {
+                const Store store(language);
+                auto collections = store.Collections(0, session, transfer);
+                auto membership = store.CollectionMembership(app, session, transfer);
+                return PickerData{std::move(collections), std::move(membership)};
+            },
+            [this, dialog, list, &picker](PickerData result, const std::wstring& error) {
+                if (!IsWindow(dialog)) return;
+                picker.busy = false;
+                picker.collections = std::move(result.first);
+                picker.savedIds = std::move(result.second.collectionIds);
+                for (const auto& item : picker.collections) {
+                    if (item.isSystem && result.second.liked &&
+                        std::find(picker.savedIds.begin(), picker.savedIds.end(), item.id) == picker.savedIds.end())
+                        picker.savedIds.push_back(item.id);
+                }
+                for (int i = 0; i < static_cast<int>(picker.collections.size()); ++i) {
+                    const auto& item = picker.collections[i];
+                    InsertRow(list, i, item.isPublic ? item.title : item.title + Tr(L" (закрытая)", L" (private)"));
+                    if (picker.IsSaved(i)) ListView_SetCheckState(list, i, TRUE);
+                }
+                SetDlgItemTextW(dialog, IDC_COLLECTION_STATUS, !error.empty() ? error.c_str() :
+                    picker.collections.empty() ? Tr(L"У вас пока нет коллекций.", L"You have no collections yet.") :
+                    Tr(L"Отметьте коллекции, в которых должно быть приложение.",
+                       L"Check the collections that should contain this application."));
+                EnableWindow(GetDlgItem(dialog, IDOK), !picker.collections.empty());
+            });
+    }
+
+    void SaveCollectionPicker(HWND dialog, CollectionPicker& picker) {
+        const auto list = GetDlgItem(dialog, IDC_COLLECTION_LIST);
+        struct Change {
+            int id;
+            bool add, isSystem;
+        };
+        std::vector<Change> changes;
+        for (int i = 0; i < static_cast<int>(picker.collections.size()); ++i) {
+            const bool checked = ListView_GetCheckState(list, i) != FALSE;
+            const auto& collection = picker.collections[i];
+            if (checked != picker.IsSaved(i)) changes.push_back({collection.id, checked, collection.isSystem});
+        }
+        if (changes.empty()) {
+            EndDialog(dialog, IDCANCEL);
+            return;
+        }
+        struct Result {
+            std::vector<Change> applied;
+            std::wstring error;
+        };
+        picker.busy = true;
+        EnableWindow(list, FALSE);
+        EnableWindow(GetDlgItem(dialog, IDOK), FALSE);
+        EnableWindow(GetDlgItem(dialog, IDCANCEL), FALSE);
+        SetDlgItemTextW(dialog, IDC_COLLECTION_STATUS, Tr(L"Сохранение…", L"Saving…"));
+        StartAccountRead<Result>(
+            [app = picker.app, changes = std::move(changes)](AccountSession& session, const Transfer& transfer) {
+                Result result;
+                const Store store;
+                for (const auto& change : changes) {
+                    try {
+                        if (change.add) store.AddToCollection(app, change.isSystem ? 0 : change.id, session, transfer);
+                        else if (change.isSystem) store.RemoveAppLike(app, session, transfer);
+                        else store.RemoveFromCollection(change.id, app, session, transfer);
+                        result.applied.push_back(change);
+                    } catch (const std::wstring& error) {
+                        result.error = error;
+                        break;
+                    }
+                }
+                return result;
+            },
+            [dialog, list, &picker](Result result, const std::wstring& error) {
+                if (!IsWindow(dialog)) return;
+                picker.busy = false;
+                const auto& message = error.empty() ? result.error : error;
+                if (message.empty()) {
+                    EndDialog(dialog, IDOK);
+                    return;
+                }
+                for (const auto& change : result.applied) {
+                    if (change.add) picker.savedIds.push_back(change.id);
+                    else picker.savedIds.erase(std::remove(picker.savedIds.begin(), picker.savedIds.end(), change.id),
+                                               picker.savedIds.end());
+                }
+                EnableWindow(list, TRUE);
+                EnableWindow(GetDlgItem(dialog, IDOK), TRUE);
+                EnableWindow(GetDlgItem(dialog, IDCANCEL), TRUE);
+                SetDlgItemTextW(dialog, IDC_COLLECTION_STATUS, message.c_str());
+            });
+    }
+
+    void UpdateAppLikeButton() {
+        ChangeText(detailAddCollection_, appLikeKnown_ && appLiked_ ? Tr(L"Убрать", L"Remove") :
+                                                                   Tr(L"Добавить", L"Add"));
+        detailAddCollectionSnapshot_.Invalidate();
+        InvalidateDetailControl(detailAddCollection_);
+    }
+
+    void ResetAppLike() {
+        ++appLikeGeneration_;
+        appLikeLookupAttempted_ = appLikeKnown_ = appLiked_ = false;
+        UpdateAppLikeButton();
+    }
+
+    void LoadAppLike() {
+        if (!ShowingApplication() || app_.id <= 0 || !accountSession_ || accountJob_) return;
+        appLikeLookupAttempted_ = true;
+        const auto generation = appLikeGeneration_;
+        StartAccountRead<bool>(
+            [app = app_.id](AccountSession& session, const Transfer& transfer) {
+                return Store().CollectionMembership(app, session, transfer).liked;
+            },
+            [this, generation](bool liked, const std::wstring& error) {
+                if (generation != appLikeGeneration_) return;
+                if (error.empty()) {
+                    appLiked_ = liked;
+                    appLikeKnown_ = true;
+                    UpdateAppLikeButton();
+                } else if (ShowingApplication()) {
+                    Status(error);
+                }
+            });
+    }
+
+    void AddAppToCollections(bool choose) {
+        if (!ShowingApplication() || app_.id <= 0 || accountJob_) return;
+        if (!accountSession_) Command(Account);
+        if (!accountSession_ || accountJob_ || !ShowingApplication()) return;
+        if (choose) {
+            CollectionPicker picker{*this, app_.id, {}, {}, false};
+            const auto outcome = DialogBoxParamW(instance_, MAKEINTRESOURCEW(IDD_COLLECTION_PICKER), window_,
+                                                CollectionPickerDispatch, reinterpret_cast<LPARAM>(&picker));
+            ResetAppLike();
+            if (outcome == IDOK)
+                Status(Tr(L"Изменения в коллекциях сохранены.", L"Collection changes saved."));
+            return;
+        }
+        if (!appLikeKnown_) {
+            LoadAppLike();
+            return;
+        }
+        const bool remove = appLiked_;
+        const auto generation = appLikeGeneration_;
+        StartAccountRead<bool>(
+            [app = app_.id, remove](AccountSession& session, const Transfer& transfer) {
+                const Store store;
+                if (remove) store.RemoveAppLike(app, session, transfer);
+                else store.AddToCollection(app, 0, session, transfer);
+                return true;
+            },
+            [this, generation, remove](bool, const std::wstring& error) {
+                if (error.empty() && generation == appLikeGeneration_) {
+                    appLiked_ = !remove;
+                    UpdateAppLikeButton();
+                }
+                Status(!error.empty() ? error : remove ?
+                    Tr(L"Приложение убрано из «Понравившихся».", L"Application removed from Liked apps.") :
+                    Tr(L"Приложение добавлено в «Понравившиеся».", L"Application added to Liked apps."));
+            });
+    }
+
     void OpenMyProfile() {
         if (!accountSession_) Command(Account);
         if (!accountSession_ || accountJob_) return;
@@ -9229,10 +9662,15 @@ private:
                 if (!notificationsError_.empty()) LoadNotificationPage();
                 else ShowNotifications();
             }
-            else if (selectedCollection_.id) ShowCollection(selectedCollection_);
+            else if (selectedCollection_.id) {
+                if (!collectionEditing_ || !accountJob_) ShowCollection(selectedCollection_);
+            }
             else if (collectionsVisible_) ShowCollections(collectionsOwner_);
             else if (profileId_) ShowUserProfile(profileId_, profile_.name);
-            else if (detail_) LoadDetails();
+            else if (detail_) {
+                ResetAppLike();
+                LoadDetails();
+            }
             else if (home_) LoadHome();
             else LoadApps();
             break;
@@ -9279,6 +9717,10 @@ private:
         case Collections:
             ShowCollections(0);
             break;
+        case AddDefaultCollection:
+        case PickCollections:
+            AddAppToCollections(command == PickCollections);
+            break;
         case Account:
             if (accountJob_) {
                 Status(Tr(L"Восстановление входа…", L"Restoring sign-in…"));
@@ -9322,6 +9764,10 @@ private:
     int statusProgressPercent_ = -1;
     DWORD downloadCompletedAt_ = 0;
     HWND distributionWindow_ = nullptr, versions_ = nullptr, placeholder_ = nullptr;
+    unsigned appLikeGeneration_ = 0;
+    bool appLikeLookupAttempted_ = false, appLikeKnown_ = false, appLiked_ = false;
+    HWND detailAddCollection_ = nullptr, detailPickCollections_ = nullptr;
+    PaintSnapshot detailAddCollectionSnapshot_, detailPickCollectionsSnapshot_;
     HWND detailPanel_ = nullptr, detailBar_ = nullptr, detailInstall_ = nullptr;
     HWND reviewStars_ = nullptr, reviewText_ = nullptr, reviewSave_ = nullptr, reviewDelete_ = nullptr, reviewSignIn_ = nullptr;
     HWND paneInstall_ = nullptr, paneWebsite_ = nullptr, preview_ = nullptr;
@@ -9334,6 +9780,7 @@ private:
     HBITMAP installArrow_ = nullptr;
     SIZE installArrowSize_ = {};
     HICON installArrowIcon_ = nullptr, reviewDeleteIcon_ = nullptr;
+    int removeIconIndex_ = -1;
     HMODULE richEdit_ = nullptr;
     HBITMAP appIcon_ = nullptr, previewImage_ = nullptr;
     std::vector<HBITMAP> screenshots_;
@@ -9484,6 +9931,7 @@ private:
     std::wstring collectionsError_;
     std::vector<UserCollection> userCollections_;
     UserCollection selectedCollection_;
+    bool collectionOwned_ = false, collectionOwnerChecked_ = false, collectionEditing_ = false;
     std::vector<App> collectionApps_;
     int collectionAppsTop_ = 0;
     std::vector<RECT> collectionRects_;
