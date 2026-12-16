@@ -1,7 +1,8 @@
 ; Compile with Inno Setup 5.6.1 Unicode to retain Windows XP support.
 ; The installer kit already contains the payload under bin\installer-files.
 #define AppName "LunaCatalog"
-#define AppVersion "1.0"
+#define AppVersion "1.1"
+#define AppPublisher "Nordy"
 #define AppExe "LunaCatalog.exe"
 #define CurlDll "libcurl.dll"
 #ifndef PayloadDir
@@ -19,8 +20,11 @@
 AppId=LunaCatalog
 AppName={#AppName}
 AppVersion={#AppVersion}
+AppPublisher={#AppPublisher}
+VersionInfoVersion={#AppVersion}.0.0
+VersionInfoCompany={#AppPublisher}
 DefaultDirName={pf}\{#AppName}
-DefaultGroupName={#AppName}
+DisableProgramGroupPage=yes
 MinVersion=5.1
 PrivilegesRequired=admin
 UninstallDisplayIcon={app}\{#AppExe}
@@ -50,9 +54,13 @@ Source: "{#PayloadDir}\patch\*"; DestDir: "{app}\patch"; Flags: ignoreversion re
 [InstallDelete]
 Type: files; Name: "{app}\curl.exe"
 Type: files; Name: "{app}\curl-ca-bundle.crt"
+Type: files; Name: "{commonprograms}\{#AppName}\{#AppName}.lnk"
+Type: dirifempty; Name: "{commonprograms}\{#AppName}"
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
+; XP displays shortcuts in this folder with Windows Catalog, above the Programs folders.
+Name: "{commonstartmenu}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; OnlyBelowVersion: 6.0
+Name: "{commonprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; MinVersion: 6.0
 Name: "{commondesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]

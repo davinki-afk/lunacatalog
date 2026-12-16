@@ -25,6 +25,7 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
+            VALUE "CompanyName", "Nordy"
             VALUE "FileDescription", "LunaCatalog"
             VALUE "FileVersion", LUNACATALOG_VERSION_TEXT
             VALUE "ProductName", "LunaCatalog"

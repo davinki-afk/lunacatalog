@@ -162,13 +162,77 @@ bool ParseReleaseVersion(const std::wstring& label, std::array<unsigned, 4>& ver
     return false;
 }
 
+const std::string GitHubReleasePath = "/davinki-afk/lunacatalog/releases/";
+
+std::string TextAfter(const std::string& text, const std::string& prefix, char delimiter) {
+    const auto position = text.find(prefix);
+    if (position == std::string::npos) return {};
+    const auto start = position + prefix.size();
+    const auto end = text.find(delimiter, start);
+    return end == std::string::npos ? std::string{} : text.substr(start, end - start);
+}
+
+Json ReadGitHubReleasePage(const Transfer& transfer) {
+    const auto url = FromUtf8("https://github.com" + GitHubReleasePath + "latest");
+    const auto html = Http().Get(url, 1024 * 1024, transfer);
+    const auto title = TextAfter(html, "property=\"og:title\" content=\"Release ", '"');
+    const auto separator = title.find(" · ");
+    const auto tag = TextAfter(html, "src=\"https://github.com" + GitHubReleasePath + "expanded_assets/", '"');
+    const std::string urlPathCharacters =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._%~";
+    if (separator == std::string::npos || tag.empty() || tag == "." || tag == ".." ||
+        tag.find_first_not_of(urlPathCharacters) != std::string::npos)
+        throw std::wstring(Tr(L"Не удалось прочитать страницу последнего релиза GitHub.",
+                              L"Could not read the latest GitHub release page."));
+
+    return Json{{"name", title.substr(0, separator)}, {"tag_name", tag}};
+}
+
+Json ReadGitHubReleaseAssets(const std::string& tag, const Transfer& transfer) {
+    const auto html = Http().Get(FromUtf8("https://github.com" + GitHubReleasePath + "expanded_assets/" + tag),
+                                 1024 * 1024, transfer);
+    const auto prefix = GitHubReleasePath + "download/" + tag + "/";
+    const auto link = "href=\"" + prefix;
+    auto assets = Json::array();
+    for (size_t position = html.find(link); position != std::string::npos;
+         position = html.find(link, position + link.size())) {
+        const auto start = position + link.size();
+        const auto end = html.find('"', start);
+        if (end == std::string::npos) break;
+        const auto name = html.substr(start, end - start);
+        if (name.empty() || name.find_first_not_of(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._%~") != std::string::npos) continue;
+
+        std::string digest;
+        const auto listEnd = html.find("</li>", end);
+        const auto digestStart = html.find("value=\"sha256:", end);
+        if (listEnd != std::string::npos && digestStart < listEnd) {
+            const auto candidate = TextAfter(html.substr(digestStart, listEnd - digestStart), "value=\"sha256:", '"');
+            if (candidate.size() == 64 && candidate.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos)
+                digest = "sha256:" + candidate;
+        }
+        assets.push_back(Json{{"name", name}, {"browser_download_url", "https://github.com" + prefix + name},
+                              {"digest", digest}});
+    }
+    return assets;
+}
+
 }
 
 ClientUpdate CheckClientUpdate(UpdateSource source, const Transfer& transfer) {
     const bool github = source == UpdateSource::GitHub;
-    const auto data = Json::parse(Http().Get(github ?
-        L"https://api.github.com/repos/davinki-afk/lunacatalog/releases/latest" :
-        L"https://api.lunastore.app/v3/apps/959/", 1024 * 1024, transfer));
+    Json data;
+    bool useGitHubPage = false;
+    if (github) {
+        const auto reply = Http().AccountJson(AccountMethod::Get,
+            L"https://api.github.com/repos/davinki-afk/lunacatalog/releases/latest", {}, transfer, {}, 1024 * 1024);
+        useGitHubPage = reply.status == 403 || reply.status == 429;
+        if (useGitHubPage) data = ReadGitHubReleasePage(transfer);
+        else if (reply.status == 200) data = Json::parse(reply.body);
+        else throw std::wstring(Tr(L"GitHub вернул HTTP ", L"GitHub returned HTTP ")) + std::to_wstring(reply.status);
+    } else {
+        data = Json::parse(Http().Get(L"https://api.lunastore.app/v3/apps/959/", 1024 * 1024, transfer));
+    }
     ClientUpdate result;
     result.version = String(data, github ? "tag_name" : "version");
     std::array<unsigned, 4> remote = {}, local = {};
@@ -180,6 +244,7 @@ ClientUpdate CheckClientUpdate(UpdateSource source, const Transfer& transfer) {
     if (!result.newer) return result;
 
     if (github) {
+        if (useGitHubPage) data["assets"] = ReadGitHubReleaseAssets(data.at("tag_name").get<std::string>(), transfer);
         const auto assets = data.find("assets");
         if (assets != data.end() && assets->is_array()) {
             const std::wstring prefix = L"https://github.com/davinki-afk/lunacatalog/releases/download/";
