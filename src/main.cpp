@@ -8936,11 +8936,88 @@ private:
                        button.left, button.bottom, 0, window_, nullptr);
     }
 
+    void DrawAccountHeader(HWND dialog, HDC dc, const RECT& bounds) {
+        const auto target = accountHeaderBuffer_.Begin(dc, bounds);
+        DrawCatalogBanner(target, bounds);
+        SetBkMode(target, TRANSPARENT);
+
+        const int maxSize = (std::min)(Px(72), static_cast<int>(bounds.bottom - bounds.top) - Px(16));
+        const int size = MulDiv(maxSize, 95, 100);
+        const int avatarX = bounds.left + Px(24);
+        const int avatarY = bounds.top + (bounds.bottom - bounds.top - size) / 2;
+        const RECT avatar = {avatarX, avatarY, avatarX + size, avatarY + size};
+        FillRect(target, &avatar, GetSysColorBrush(COLOR_WINDOW));
+        if (accountDialogAvatar_) PaintBitmap(target, accountDialogAvatar_, avatar);
+
+        const int labelX = avatar.right + Px(14);
+        const int right = bounds.right - Px(14);
+        const auto color = CatalogBannerText();
+        const auto dialogFont = reinterpret_cast<HFONT>(SendMessageW(dialog, WM_GETFONT, 0, 0));
+        LOGFONTW face = {};
+        GetObjectW(dialogFont ? dialogFont : GetStockObject(DEFAULT_GUI_FONT), sizeof(face), &face);
+        face.lfHeight = -Px(18);
+        const auto labelFont = CreateFontIndirectW(&face);
+        face.lfHeight = -Px(30);
+        face.lfWeight = FW_BOLD;
+        const auto nameFont = CreateFontIndirectW(&face);
+        TextAt(target, labelFont ? labelFont : dialogFont, color,
+               RECT{labelX, avatarY, right, avatarY + Px(25)}, Tr(L"Вы вошли как", L"Signed in as"));
+        const auto name = accountName_.empty() ? Tr(L"Аккаунт LunaStore", L"LunaStore account") : accountName_;
+        TextAt(target, nameFont ? nameFont : dialogFont, color,
+               RECT{labelX, avatarY + Px(23), right, avatar.bottom + Px(4)}, name);
+        if (labelFont) DeleteObject(labelFont);
+        if (nameFont) DeleteObject(nameFont);
+        accountHeaderBuffer_.End(dc, target, bounds, 255);
+    }
+
+    void LoadAccountHeader(HWND dialog) {
+        accountHeaderDialog_ = dialog;
+        EnableWindow(GetDlgItem(dialog, IDOK), FALSE);
+        StartAccountRead<AccountIdentity>(
+            [](AccountSession& session, const Transfer& transfer) {
+                return Store().Identity(session, transfer);
+            },
+            [this, dialog](AccountIdentity identity, const std::wstring& error) {
+                if (!identity.name.empty()) accountName_ = std::move(identity.name);
+                if (accountHeaderDialog_ != dialog) return;
+                EnableWindow(GetDlgItem(dialog, IDOK), accountSession_ ? TRUE : FALSE);
+                const auto header = GetDlgItem(dialog, IDC_ACCOUNT_HEADER);
+                InvalidateRect(header, nullptr, FALSE);
+                if (!error.empty()) {
+                    if (!accountSession_) SetDlgItemTextW(dialog, IDC_ACCOUNT_STATUS, error.c_str());
+                    return;
+                }
+                if (identity.avatar.compare(0, 8, L"https://") != 0) return;
+                Start<std::string>(accountAvatarJob_,
+                    [this, url = std::move(identity.avatar)](const Transfer& transfer) {
+                        return LoadCatalogImage(url, false, transfer);
+                    },
+                    [this, dialog, header](std::string bytes, const std::wstring& imageError) {
+                        if (accountHeaderDialog_ != dialog || !imageError.empty() || bytes.empty()) return;
+                        accountDialogAvatar_ = PictureBitmap(bytes, Px(72), Px(72));
+                        InvalidateRect(header, nullptr, FALSE);
+                    });
+            });
+    }
+
+    void ClearAccountHeader() {
+        accountHeaderDialog_ = nullptr;
+        Stop(accountAvatarJob_);
+        if (accountDialogAvatar_) DeleteObject(accountDialogAvatar_);
+        accountDialogAvatar_ = nullptr;
+    }
+
     static INT_PTR CALLBACK AccountDispatch(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
         if (message == WM_INITDIALOG) {
             auto& self = *reinterpret_cast<Window*>(lParam);
             SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(&self));
-            if (!self.accountSession_.refresh.empty()) {
+            if (GetDlgItem(dialog, IDC_ACCOUNT_HEADER)) {
+                SetWindowTextW(dialog, Tr(L"Аккаунт LunaStore", L"LunaStore account"));
+                SetDlgItemTextW(dialog, IDOK, Tr(L"Выйти", L"Sign out"));
+                SetDlgItemTextW(dialog, IDCANCEL, Tr(L"Закрыть", L"Close"));
+                SetDlgItemTextW(dialog, IDC_ACCOUNT_STATUS, self.accountRestoreError_.c_str());
+                self.LoadAccountHeader(dialog);
+            } else if (!self.accountSession_.refresh.empty()) {
                 SetWindowTextW(dialog, Tr(L"Аккаунт LunaStore", L"LunaStore account"));
                 const std::wstring title = self.accountSession_
                     ? (self.accountName_.empty() ? std::wstring(Tr(L"Вход выполнен", L"Signed in")) :
@@ -8967,8 +9044,19 @@ private:
         }
         auto* self = reinterpret_cast<Window*>(GetWindowLongPtrW(dialog, DWLP_USER));
         if (!self) return FALSE;
+        if (message == WM_DRAWITEM && wParam == IDC_ACCOUNT_HEADER) {
+            const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+            self->DrawAccountHeader(dialog, item.hDC, item.rcItem);
+            return TRUE;
+        }
+        if (message == WM_DESTROY && self->accountHeaderDialog_ == dialog) {
+            self->ClearAccountHeader();
+            return FALSE;
+        }
         if (message == WM_CLOSE || (message == WM_COMMAND && LOWORD(wParam) == IDCANCEL)) {
-            if (!self->accountJob_) EndDialog(dialog, IDCANCEL);
+            if (!self->accountJob_ || (self->accountHeaderDialog_ == dialog &&
+                                      IsWindowEnabled(GetDlgItem(dialog, IDCANCEL))))
+                EndDialog(dialog, IDCANCEL);
             return TRUE;
         }
         if (message != WM_COMMAND) return FALSE;
@@ -8976,7 +9064,9 @@ private:
         if (command != IDOK && command != IDC_ACCOUNT_RETRY) return FALSE;
         if (!self->accountJob_) {
             if (command == IDC_ACCOUNT_RETRY) self->RestoreAccount(dialog);
-            else if (!self->accountSession_.refresh.empty()) self->SignOut(dialog);
+            else if (self->accountHeaderDialog_ == dialog) {
+                if (self->accountSession_) self->SignOut(dialog);
+            } else if (!self->accountSession_.refresh.empty()) self->SignOut(dialog);
             else self->SignIn(dialog);
         }
         return TRUE;
@@ -9726,7 +9816,8 @@ private:
                 Status(Tr(L"Восстановление входа…", L"Restoring sign-in…"));
                 break;
             }
-            DialogBoxParamW(instance_, MAKEINTRESOURCEW(accountSession_.refresh.empty() ? IDD_ACCOUNT_LOGIN : IDD_ACCOUNT_SESSION),
+            DialogBoxParamW(instance_, MAKEINTRESOURCEW(accountSession_ ? IDD_ACCOUNT_ACTIVE :
+                                accountSession_.refresh.empty() ? IDD_ACCOUNT_LOGIN : IDD_ACCOUNT_SESSION),
                             window_, AccountDispatch, reinterpret_cast<LPARAM>(this));
             break;
         case About:
@@ -9848,6 +9939,10 @@ private:
     Job* categoryJob_ = nullptr;
     Job* browseJob_ = nullptr;
     Job* accountJob_ = nullptr;
+    Job* accountAvatarJob_ = nullptr;
+    HWND accountHeaderDialog_ = nullptr;
+    HBITMAP accountDialogAvatar_ = nullptr;
+    PaintBuffer accountHeaderBuffer_;
     AccountSession accountSession_;
     std::wstring accountName_, accountRestoreError_;
     std::unordered_map<int, Review> ownReviews_;

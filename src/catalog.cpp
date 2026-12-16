@@ -411,6 +411,14 @@ int Store::AccountProfileId(const AccountSession& session, const Transfer& trans
     return Json::parse(reply.body).at("id").get<int>();
 }
 
+AccountIdentity Store::Identity(AccountSession& session, const Transfer& transfer) const {
+    const auto reply = AccountRequest(AccountMethod::Get, ApiBase() + L"me/", session, transfer);
+    if (reply.status != 200)
+        throw std::wstring(Tr(L"Не удалось загрузить данные аккаунта.", L"Could not load account information."));
+    const auto data = Json::parse(reply.body);
+    return {String(data, "username"), String(data, "avatar_url")};
+}
+
 std::wstring Store::AccountName(const AccountSession& session, const Transfer& transfer) const {
     const auto reply = http_.AccountJson(AccountMethod::Get, ApiBase() + L"me/", {}, transfer, session.access);
     if (reply.status != 200) return {};

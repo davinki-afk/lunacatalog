@@ -97,6 +97,10 @@ struct AppDetails {
     std::wstring detailsError, buildsError;
 };
 
+struct AccountIdentity {
+    std::wstring name, avatar;
+};
+
 struct AccountSession {
     std::string access, refresh;
 
@@ -117,6 +121,7 @@ public:
                        const std::wstring& code, const Transfer& transfer) const;
     AccountSession RefreshSession(const std::string& refresh, const Transfer& transfer) const;
     int AccountProfileId(const AccountSession& session, const Transfer& transfer) const;
+    AccountIdentity Identity(AccountSession& session, const Transfer& transfer) const;
     std::wstring AccountName(const AccountSession& session, const Transfer& transfer) const;
     void SignOut(const std::string& refresh, const Transfer& transfer) const;
     Review SaveReview(int id, int rating, const std::wstring& text, AccountSession& session,
