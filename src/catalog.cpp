@@ -1,0 +1,757 @@
+#include "catalog.h"
+#include "localization.h"
+#include "json.hpp"
+
+#include <algorithm>
+#include <limits>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace luna {
+namespace {
+
+using Json = nlohmann::json;
+
+const std::wstring& ApiBase() { return ActiveServer().api; }
+const DWORD JsonLimit = 8 * 1024 * 1024;
+
+std::wstring String(const Json& item, const char* field) {
+    const auto value = item.find(field);
+    return value != item.end() && value->is_string() ? FromUtf8(value->get_ref<const std::string&>()) : L"";
+}
+
+Review ReadReview(const Json& item) {
+    const auto author = item.find("user");
+    const int rating = item.at("rating").get<int>();
+    return {author == item.end() ? L"" : String(*author, "username"), String(item, "created_at"),
+            String(item, "text"), String(item, "developer_reply"),
+            (std::max)(0, (std::min)(5, rating)), String(item, "status") == L"pending",
+            author != item.end() && author->is_object() ? author->value("id", 0) : 0};
+}
+
+AccountSession ReadSession(const Json& data) {
+    return {ToUtf8(String(data, "access")), ToUtf8(String(data, "refresh"))};
+}
+
+struct ReleaseNotes {
+    std::wstring text;
+    bool reported = false;
+};
+
+ReleaseNotes ReadReleaseNotes(const Json& item) {
+    const auto value = item.find("release_description");
+    if (value == item.end()) return {};
+    if (value->is_null()) return {L"", true};
+    if (!value->is_string()) return {};
+    return {FromUtf8(value->get_ref<const std::string&>()), true};
+}
+
+std::wstring PlatformNames(const Json& item) {
+    std::wstring names;
+    const auto list = item.find("platforms");
+    if (list != item.end() && list->is_array()) {
+        for (const auto& platform : *list) {
+            const auto name = String(platform, "name");
+            if (name.empty()) continue;
+            if (!names.empty()) names += L", ";
+            names += name;
+        }
+    }
+    const auto single = item.find("platform");
+    if (names.empty() && single != item.end()) names = String(*single, "name");
+    return names;
+}
+
+App ReadApp(const Json& item) {
+    App app;
+    app.id = item.at("id").get<int>();
+    app.title = String(item, "title");
+    if (app.title.empty()) app.title = Tr(L"Приложение ", L"Application ") + std::to_wstring(app.id);
+    app.author = String(item, "original_author");
+    const auto publisher = item.find("user");
+    if (publisher != item.end() && publisher->is_object()) {
+        app.publisher = String(*publisher, "username");
+        app.publisherId = publisher->value("id", 0);
+        if (app.author.empty()) app.author = app.publisher;
+    }
+    app.version = String(item, "version");
+    app.platforms = PlatformNames(item);
+    const auto addPlatform = [&](const Json& platform) {
+        const auto code = String(platform, "code");
+        if (!code.empty()) app.platformCodes.push_back(code);
+    };
+    const auto platforms = item.find("platforms");
+    if (platforms != item.end() && platforms->is_array())
+        for (const auto& platform : *platforms) addPlatform(platform);
+    const auto platform = item.find("platform");
+    if (app.platformCodes.empty() && platform != item.end()) addPlatform(*platform);
+    app.description = String(item, "description");
+    app.requirements = String(item, "requirements");
+    app.icon = String(item, "icon_url");
+    app.slogan = String(item, "slogan");
+    app.demo = item.value("is_demo", false);
+    const auto price = item.find("price");
+    if (price != item.end() && price->is_number()) app.price = price->get<double>();
+    return app;
+}
+
+std::wstring ListUrl(const std::wstring& path, int limit, int offset) {
+    return ApiBase() + path + L"?limit=" + std::to_wstring(limit) + L"&offset=" + std::to_wstring(offset);
+}
+
+std::wstring AppPath(int id) {
+    return L"apps/" + std::to_wstring(id) + L"/";
+}
+
+template<class T, class Parser>
+Page<T> ReadPage(const Json& data, Parser parse) {
+    Page<T> page;
+    const auto& results = data.at("results").get_ref<const Json::array_t&>();
+    page.count = data.at("count").get<int>();
+    const auto& next = data.at("next");
+    page.hasNext = !results.empty() && next.is_string() && !next.get_ref<const std::string&>().empty();
+    for (const auto& item : results) page.items.push_back(parse(item));
+    return page;
+}
+
+int ReadId(const std::string& text, size_t position) {
+    int id = 0;
+    while (position < text.size() && text[position] >= '0' && text[position] <= '9') {
+        const int digit = text[position++] - '0';
+        if (id > ((std::numeric_limits<int>::max)() - digit) / 10) return 0;
+        id = id * 10 + digit;
+    }
+    return id;
+}
+
+std::vector<int> HomeAppIds(const std::string& html, size_t from, size_t to) {
+    const std::string link = "href=\"/app.php?id=";
+    std::vector<int> ids;
+    for (size_t pos = html.find(link, from); pos < to && ids.size() < 24; pos = html.find(link, pos + link.size())) {
+        const int id = ReadId(html, pos + link.size());
+        if (id && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    }
+    return ids;
+}
+
+
+}
+
+void Store::CheckHealth(const ServerConfig& server, const Transfer& transfer) {
+    const auto reply = Http().AccountJson(AccountMethod::Get, server.api + L"health/", {}, transfer);
+    if (reply.status != 200)
+        throw std::wstring(Tr(L"Сервер вернул HTTP ", L"The server returned HTTP ")) + std::to_wstring(reply.status) + L".";
+    const auto data = Json::parse(reply.body, nullptr, false);
+    if (String(data, "status") != L"ok")
+        throw std::wstring(Tr(L"Ответ не соответствует API LunaStore V3.", L"The response does not match the LunaStore V3 API."));
+}
+
+std::vector<CatalogLanguage> Store::Languages(const Transfer& transfer) {
+    std::vector<CatalogLanguage> supported;
+    for (const auto& locale : CatalogLocales()) {
+        if (WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) break;
+        try {
+            const auto response = Http(locale.code).ResponseLanguage(ApiBase() + L"health/", transfer);
+            if (lstrcmpiW(response.c_str(), locale.code) == 0) supported.push_back(locale.language);
+        } catch (const std::wstring&) {
+            // An unreachable endpoint should leave the documented fallback usable.
+            return {};
+        }
+    }
+    return supported;
+}
+
+std::vector<HomeSection> Store::Home(const Transfer& transfer) const {
+    // The rich storefront publishes section membership in its HTML. Fetch app records through V3.
+    using Kind = HomeSection::Kind;
+    const auto website = ActiveServer().Website();
+    const bool customServer = !(ActiveServer() == ServerConfig{});
+    const auto apiHome = [&]() {
+        auto page = ReadPage<App>(Json::parse(http_.Get(ListUrl(L"apps/", 24, 0), JsonLimit, transfer)), ReadApp);
+        return std::vector<HomeSection>{{Kind::Category, 0, std::move(page.items)}};
+    };
+    if (website.empty()) return apiHome();
+    std::string html;
+    try {
+        html = http_.Get(website, JsonLimit, transfer);
+    } catch (const std::wstring&) {
+        if (!customServer || WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) throw;
+        return apiHome();
+    }
+    struct SectionLinks { Kind kind; int category; size_t position; };
+    std::vector<SectionLinks> links;
+    const auto editorial = html.find("class=\"home_block_other\"");
+    const auto monthly = html.find("id=\"top20\"");
+    if (editorial != std::string::npos) {
+        const std::string categoryLink = "href=\"/category.php?id=";
+        const auto href = html.find(categoryLink, editorial);
+        const auto end = html.find("</span>", editorial);
+        if (href < end) links.push_back({Kind::Editorial, ReadId(html, href + categoryLink.size()), href});
+    }
+    if (monthly != std::string::npos) links.push_back({Kind::Monthly, 0, monthly});
+    const std::string categoryMarker = "id=\"home_cat_";
+    for (auto pos = html.find(categoryMarker); pos != std::string::npos;
+         pos = html.find(categoryMarker, pos + categoryMarker.size())) {
+        const int id = ReadId(html, pos + categoryMarker.size());
+        if (id) links.push_back({Kind::Category, id, pos});
+    }
+    if (links.empty() && customServer) return apiHome();
+    if (links.empty()) throw std::wstring(Tr(L"Не удалось прочитать разделы главной страницы LunaStore.", L"Could not read the sections of the LunaStore home page."));
+
+    std::vector<HomeSection> sections;
+    std::vector<std::vector<int>> sectionIds;
+    std::vector<int> appIds;
+    std::unordered_set<int> unique;
+    for (size_t i = 0; i < links.size(); ++i) {
+        const auto& link = links[i];
+        const auto next = i + 1 < links.size() ? links[i + 1].position : html.size();
+        auto ids = HomeAppIds(html, link.position, next);
+        for (auto id : ids) {
+            if (unique.insert(id).second) appIds.push_back(id);
+        }
+        sections.push_back({link.kind, link.category, {}});
+        sectionIds.push_back(std::move(ids));
+    }
+
+    std::unordered_map<int, App> apps;
+    constexpr size_t batchSize = 12;
+    for (size_t start = 0; start < appIds.size(); start += batchSize) {
+        auto requests = Json::array();
+        for (size_t i = start; i < (std::min)(start + batchSize, appIds.size()); ++i) {
+            const int id = appIds[i];
+            requests.push_back({{"id", std::to_string(id)}, {"operation", "v3_apps_retrieve"}, {"params", {{"pk", id}}}});
+        }
+        const auto response = Json::parse(http_.PostJson(ApiBase() + L"batch/",
+            Json{{"requests", requests}}.dump(), JsonLimit, transfer));
+        const auto& results = response.at("results").get_ref<const Json::array_t&>();
+        if (results.size() != requests.size()) throw std::wstring(Tr(L"Неполный ответ пакетного запроса.", L"The batch response was incomplete."));
+        for (const auto& result : results) {
+            const int status = result.at("status").get<int>();
+            if (status == 404) continue;
+            App app;
+            if (status == 200) app = ReadApp(result.at("body"));
+            else if (status == 503 && result.at("body").value("code", "") == "batch_timeout")
+                app = ReadApp(Json::parse(http_.Get(ApiBase() + AppPath(std::stoi(result.at("id").get<std::string>())),
+                                                  JsonLimit, transfer)));
+            else throw std::wstring(Tr(L"Карточка на главной вернула HTTP ", L"The featured application returned HTTP ")) + std::to_wstring(status) + L".";
+            apps.emplace(app.id, std::move(app));
+        }
+    }
+    for (size_t i = 0; i < sections.size(); ++i) {
+        for (auto id : sectionIds[i]) {
+            const auto found = apps.find(id);
+            if (found != apps.end()) sections[i].apps.push_back(found->second);
+        }
+    }
+    return sections;
+}
+
+std::wstring JoinPlatformCodes(const std::vector<std::wstring>& codes) {
+    std::wstring result;
+    for (const auto& code : codes) {
+        if (!result.empty()) result += L'\n';
+        result += code;
+    }
+    return result;
+}
+
+std::vector<std::wstring> SplitPlatformCodes(const std::wstring& text) {
+    std::vector<std::wstring> codes;
+    for (size_t start = 0; start < text.size();) {
+        const auto end = text.find(L'\n', start);
+        if (end != start) codes.push_back(text.substr(start, end - start));
+        if (end == std::wstring::npos) break;
+        start = end + 1;
+    }
+    return codes;
+}
+
+std::vector<Platform> Store::Platforms(const Transfer& transfer) const {
+    std::vector<Platform> platforms;
+    std::unordered_set<std::wstring> codes;
+    int count = 0;
+    for (int offset = 0;;) {
+        const auto data = Json::parse(http_.Get(ListUrl(L"platforms/", 100, offset), JsonLimit, transfer));
+        auto page = ReadPage<Platform>(data, [](const Json& item) {
+            return Platform{String(item, "code"), String(item, "name")};
+        });
+        if (offset == 0) count = page.count;
+        offset += static_cast<int>(page.items.size());
+        if (count != page.count || offset > count || page.hasNext != (offset < count))
+            throw std::wstring(Tr(L"Список платформ изменился во время загрузки. Нажмите «Обновить».", L"The platform list changed during loading. Click Refresh."));
+        for (auto& platform : page.items) {
+            if (platform.code.empty() || platform.code.find_first_of(L"\r\n") != std::wstring::npos ||
+                !codes.insert(platform.code).second)
+                throw std::wstring(Tr(L"Сервер вернул некорректный список платформ.", L"The server returned an invalid platform list."));
+            if (platform.name.empty()) platform.name = platform.code;
+            platforms.push_back(std::move(platform));
+        }
+        if (!page.hasNext) return platforms;
+    }
+}
+
+std::vector<Category> Store::Categories(const Transfer& transfer) const {
+    std::vector<Category> categories;
+    int count = 0;
+    std::unordered_set<int> ids;
+    for (int offset = 0;;) {
+        const auto data = Json::parse(http_.Get(ListUrl(L"categories/", 100, offset), JsonLimit, transfer));
+        const auto page = ReadPage<Category>(data, [](const Json& item) {
+            return Category{item.at("id").get<int>(), String(item, "name"), String(item, "icon_url"),
+                            String(item, "description"), String(item, "banner_url")};
+        });
+        if (offset == 0) count = page.count;
+        offset += static_cast<int>(page.items.size());
+        if (count != page.count || offset > count || page.hasNext != (offset < count))
+            throw std::wstring(Tr(L"Список категорий изменился во время загрузки. Нажмите «Обновить».", L"The category list changed during loading. Click Refresh."));
+        for (const auto& category : page.items) {
+            if (!ids.insert(category.id).second)
+                throw std::wstring(Tr(L"Список категорий изменился во время загрузки. Нажмите «Обновить».", L"The category list changed during loading. Click Refresh."));
+        }
+        categories.insert(categories.end(), page.items.begin(), page.items.end());
+        if (!page.hasNext) return categories;
+    }
+}
+
+std::vector<App> Store::Apps(int category, const Transfer& transfer) const {
+    const auto path = category == 0 ? L"apps/" : L"categories/" + std::to_wstring(category) + L"/apps/";
+    const char* operation = category == 0 ? "v3_apps_list" : "v3_categories_apps_list";
+    constexpr int pageSize = 100;
+    constexpr int batchSize = 4;
+    const auto getPage = [&](int offset) {
+        return ReadPage<App>(Json::parse(http_.Get(ListUrl(path, pageSize, offset), JsonLimit, transfer)), ReadApp);
+    };
+
+    auto first = getPage(0);
+    const int count = first.count;
+    std::vector<App> apps;
+    std::unordered_set<int> ids;
+    const auto append = [&](Page<App> page) {
+        const auto expected = (std::min)(pageSize, count - static_cast<int>(apps.size()));
+        if (page.count != count || static_cast<int>(page.items.size()) != expected ||
+            page.hasNext != (static_cast<int>(apps.size()) + expected < count))
+            throw std::wstring(Tr(L"Каталог изменился во время загрузки. Нажмите «Обновить».", L"The catalog changed during loading. Click Refresh."));
+        for (auto& app : page.items) {
+            if (!ids.insert(app.id).second)
+                throw std::wstring(Tr(L"Каталог изменился во время загрузки. Нажмите «Обновить».", L"The catalog changed during loading. Click Refresh."));
+            apps.push_back(std::move(app));
+        }
+    };
+    append(std::move(first));
+
+    while (static_cast<int>(apps.size()) < count) {
+        const int start = static_cast<int>(apps.size());
+        auto requests = Json::array();
+        for (int i = 0; i < batchSize && i * pageSize < count - start; ++i) {
+            const int offset = start + i * pageSize;
+            Json params = {{"limit", pageSize}, {"offset", offset}};
+            if (category) params["pk"] = category;
+            requests.push_back({{"id", std::to_string(offset)}, {"operation", operation}, {"params", params}});
+        }
+        if (requests.size() == 1) {
+            append(getPage(start));
+            break;
+        }
+        const auto response = Json::parse(http_.PostJson(ApiBase() + L"batch/",
+            Json{{"requests", requests}}.dump(), JsonLimit, transfer));
+        const auto& results = response.at("results").get_ref<const Json::array_t&>();
+        for (const auto& request : requests) {
+            const auto& id = request.at("id");
+            const auto result = std::find_if(results.begin(), results.end(),
+                [&](const Json& item) { return item.at("id") == id; });
+            if (result == results.end()) throw std::wstring(Tr(L"Неполный ответ пакетного запроса.", L"The batch response was incomplete."));
+            const int status = result->at("status").get<int>();
+            if (status == 200) {
+                append(ReadPage<App>(result->at("body"), ReadApp));
+            } else if (status == 503 && result->at("body").value("code", "") == "batch_timeout") {
+                append(getPage(static_cast<int>(apps.size())));
+            } else {
+                throw std::wstring(Tr(L"Страница каталога вернула HTTP ", L"The catalog page returned HTTP ")) + std::to_wstring(status) + L".";
+            }
+        }
+    }
+    return apps;
+}
+
+LoginResult Store::SignIn(const std::wstring& username, const std::wstring& password,
+                          const std::wstring& code, const Transfer& transfer) const {
+    Json credentials = {{"username", ToUtf8(username)}, {"password", ToUtf8(password)}};
+    if (!code.empty()) credentials["totp_code"] = ToUtf8(code);
+    const auto reply = http_.AccountJson(AccountMethod::Post, ApiBase() + L"auth/token/",
+                                             credentials.dump(), transfer);
+    using State = LoginResult::State;
+    if (reply.status == 429) return {State::RateLimited, {}};
+    const auto data = Json::parse(reply.body, nullptr, false);
+    if (reply.status == 200) {
+        auto session = ReadSession(data);
+        if (session) return {State::SignedIn, std::move(session)};
+    }
+    if (String(data, "code") == L"luna_4000") return {State::CodeRequired, {}};
+    if (reply.status == 401) return {State::InvalidCredentials, {}};
+    return {};
+}
+
+AccountSession Store::RefreshSession(const std::string& refresh, const Transfer& transfer) const {
+    const auto reply = http_.AccountJson(AccountMethod::Post, ApiBase() + L"auth/token/refresh/",
+                                         Json{{"refresh", refresh}}.dump(), transfer);
+    const auto data = Json::parse(reply.body, nullptr, false);
+    if (reply.status == 401 || (reply.status == 400 && String(data, "code") == L"token_not_valid"))
+        return {};
+    auto session = ReadSession(data);
+    if (reply.status != 200 || !session)
+        throw std::wstring(Tr(L"Не удалось обновить сессию LunaStore.", L"Could not refresh the LunaStore session."));
+    return session;
+}
+
+int Store::AccountProfileId(const AccountSession& session, const Transfer& transfer) const {
+    const auto reply = http_.AccountJson(AccountMethod::Get, ApiBase() + L"me/", {}, transfer, session.access);
+    if (reply.status != 200)
+        throw std::wstring(Tr(L"Не удалось загрузить профиль. Проверьте вход в аккаунт.",
+                              L"Could not load your profile. Check your account session."));
+    return Json::parse(reply.body).at("id").get<int>();
+}
+
+std::wstring Store::AccountName(const AccountSession& session, const Transfer& transfer) const {
+    const auto reply = http_.AccountJson(AccountMethod::Get, ApiBase() + L"me/", {}, transfer, session.access);
+    if (reply.status != 200) return {};
+    return String(Json::parse(reply.body, nullptr, false), "username");
+}
+
+void Store::SignOut(const std::string& refresh, const Transfer& transfer) const {
+    const auto reply = http_.AccountJson(AccountMethod::Post, ApiBase() + L"auth/token/revoke/",
+                                             Json{{"refresh", refresh}}.dump(), transfer);
+    if (reply.status == 204) return;
+    if (reply.status == 401) {
+        const auto data = Json::parse(reply.body, nullptr, false);
+        if (String(data, "code") == L"token_not_valid") return;
+    }
+    throw std::wstring(Tr(L"Сервер не подтвердил выход из аккаунта.", L"The server did not confirm sign-out."));
+}
+
+JsonReply Store::ChangeReview(AccountMethod method, int id, const std::string& body,
+                              AccountSession& session, const Transfer& transfer) const {
+    const auto url = ApiBase() + AppPath(id) + L"reviews/me/";
+    auto reply = http_.AccountJson(method, url, body, transfer, session.access);
+    if (reply.status == 401) {
+        session = RefreshSession(session.refresh, transfer);
+        if (!session)
+            throw std::wstring(Tr(L"Сессия истекла. Войдите в аккаунт снова.", L"Your session expired. Sign in again."));
+        reply = http_.AccountJson(method, url, body, transfer, session.access);
+    }
+    if (reply.status == 403)
+        throw std::wstring(Tr(L"LunaStore не разрешает это действие с отзывом.", L"LunaStore does not allow this review action."));
+    if (reply.status == 429)
+        throw std::wstring(Tr(L"Слишком много запросов. Попробуйте позже.", L"Too many requests. Try again later."));
+    return reply;
+}
+
+Review Store::SaveReview(int id, int rating, const std::wstring& text, AccountSession& session,
+                         const Transfer& transfer) const {
+    const auto reply = ChangeReview(AccountMethod::Put, id,
+                                    Json{{"rating", rating}, {"text", ToUtf8(text)}}.dump(), session, transfer);
+    if (reply.status == 200 || reply.status == 201) return ReadReview(Json::parse(reply.body));
+    throw std::wstring(Tr(L"Не удалось сохранить отзыв. Код HTTP ", L"Could not save your review. HTTP ")) +
+        std::to_wstring(reply.status);
+}
+
+bool Store::DeleteReview(int id, AccountSession& session, const Transfer& transfer) const {
+    const auto reply = ChangeReview(AccountMethod::Delete, id, {}, session, transfer);
+    if (reply.status == 204) return true;
+    if (reply.status == 404) return false;
+    throw std::wstring(Tr(L"Не удалось удалить отзыв. Код HTTP ", L"Could not delete your review. HTTP ")) +
+        std::to_wstring(reply.status);
+}
+
+namespace {
+
+App ReadDetailedApp(const Json& data) {
+    auto app = ReadApp(data);
+    app.developerSite = String(data, "developer_site");
+    const auto screenshots = data.find("screenshot_urls");
+    if (screenshots != data.end() && screenshots->is_array()) {
+        for (const auto& url : *screenshots) {
+            if (!url.is_string()) continue;
+            auto path = FromUtf8(url.get_ref<const std::string&>());
+            if (path.compare(0, 8, L"https://") == 0 &&
+                std::find(app.screenshots.begin(), app.screenshots.end(), path) == app.screenshots.end())
+                app.screenshots.push_back(std::move(path));
+        }
+    }
+    app.allowReviews = data.value("allow_reviews", true);
+    if (data.contains("rating") && data["rating"].is_number())
+        app.rating = (std::max)(0.0, (std::min)(5.0, data["rating"].get<double>()));
+    if (data.contains("reviews_count") && data["reviews_count"].is_number_integer())
+        app.reviewCount = (std::max)(0, data["reviews_count"].get<int>());
+
+    return app;
+}
+
+Distribution ReadDistribution(const Json& item) {
+    Distribution build;
+    build.id = item.at("id").get<int>();
+    build.version = String(item, "version");
+    if (build.version.empty()) build.version = Tr(L"Сборка ", L"Build ") + std::to_wstring(build.id);
+    build.platforms = PlatformNames(item);
+    build.published = String(item, "published");
+    auto notes = ReadReleaseNotes(item);
+    build.notes = std::move(notes.text);
+    build.notesKnown = notes.reported;
+    const auto manifest = item.find("lunabox_manifest");
+    if (manifest != item.end() && manifest->is_object()) {
+        const auto type = String(*manifest, "type");
+        if (type == L"program") build.type = DistributionType::Program;
+        if (type == L"installer") build.type = DistributionType::Installer;
+        const auto path = manifest->find("path");
+        if (path != manifest->end() && !path->is_string() && !path->is_null())
+            build.type = DistributionType::File;
+        build.archivePath = String(*manifest, "path");
+    }
+    if (item.value("has_download", false)) build.url = String(item, "download_url");
+    return build;
+}
+
+Json DetailBatchBody(const Json& response, const char* id, const Http& http,
+                     const std::wstring& fallbackUrl, const Transfer& transfer) {
+    const auto& results = response.at("results").get_ref<const Json::array_t&>();
+    const auto item = std::find_if(results.begin(), results.end(),
+        [&](const Json& result) { return result.at("id") == id; });
+    if (item == results.end())
+        throw std::wstring(Tr(L"Неполный ответ пакетного запроса.", L"The batch response was incomplete."));
+    const auto status = item->at("status").get<int>();
+    const auto& body = item->at("body");
+    if (status == 200) return body;
+    if (status == 503 && body.is_object() && body.value("code", "") == "batch_timeout")
+        return Json::parse(http.Get(fallbackUrl, JsonLimit, transfer));
+    throw std::wstring(Tr(L"Сервер вернул HTTP ", L"The server returned HTTP ")) + std::to_wstring(status) + L".";
+}
+
+std::vector<Distribution> ReadBuildPages(const Http& http, const std::wstring& path,
+                                         Json data, const Transfer& transfer) {
+    std::vector<Distribution> builds;
+    for (;;) {
+        auto page = ReadPage<Distribution>(data, ReadDistribution);
+        for (auto& build : page.items) builds.push_back(std::move(build));
+        if (!page.hasNext) return builds;
+        data = Json::parse(http.Get(ListUrl(path, 100, static_cast<int>(builds.size())), JsonLimit, transfer));
+    }
+}
+
+}
+
+static UserCollection ReadCollection(const Json& item) {
+    UserCollection collection{String(item, "title"), String(item, "description"),
+                              String(item, "created_at"), String(item, "updated_at"),
+                              item.value("items_count", 0), item.value("is_public", true),
+                              item.value("id", 0), {}};
+    const auto icons = item.find("mosaic_icons");
+    if (icons != item.end() && icons->is_array()) {
+        for (const auto& icon : *icons) {
+            if (icon.is_string()) collection.mosaic.push_back(FromUtf8(icon.get_ref<const std::string&>()));
+            if (collection.mosaic.size() == 4) break;
+        }
+    }
+    return collection;
+}
+
+std::string Store::ReadCollectionJson(const std::wstring& url, AccountSession& session,
+                                      const Transfer& transfer) const {
+    auto reply = http_.AccountJson(AccountMethod::Get, url, {}, transfer, session.access, JsonLimit);
+    if (reply.status == 401 && session) {
+        session = RefreshSession(session.refresh, transfer);
+        if (session)
+            reply = http_.AccountJson(AccountMethod::Get, url, {}, transfer, session.access, JsonLimit);
+    }
+    if (reply.status == 401)
+        throw std::wstring(Tr(L"Сессия истекла. Войдите в аккаунт снова.", L"Your session expired. Sign in again."));
+    if (reply.status != 200)
+        throw std::wstring(Tr(L"Не удалось загрузить коллекции.", L"Could not load collections."));
+    return reply.body;
+}
+
+std::vector<App> Store::CollectionApps(int id, AccountSession& session, const Transfer& transfer) const {
+    const auto path = L"collections/" + std::to_wstring(id) + L"/apps/";
+    std::vector<App> apps;
+    for (int offset = 0;;) {
+        auto page = ReadPage<App>(Json::parse(ReadCollectionJson(ListUrl(path, 100, offset), session, transfer)), ReadApp);
+        for (auto& app : page.items) apps.push_back(std::move(app));
+        if (!page.hasNext || WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) return apps;
+        offset += static_cast<int>(page.items.size());
+    }
+}
+
+std::vector<UserCollection> Store::Collections(int owner, AccountSession& session, const Transfer& transfer) const {
+    if (!owner) {
+        if (!session) throw std::wstring(Tr(L"Войдите в аккаунт.", L"Sign in to your account."));
+        owner = Json::parse(ReadCollectionJson(ApiBase() + L"me/", session, transfer)).at("id").get<int>();
+        if (owner <= 0) throw std::wstring(Tr(L"Не удалось определить владельца коллекций.",
+                                             L"Could not determine the collection owner."));
+    }
+
+    std::vector<UserCollection> collections;
+    const auto filter = L"&user_id=" + std::to_wstring(owner);
+    for (int offset = 0;;) {
+        const auto page = ReadPage<UserCollection>(Json::parse(ReadCollectionJson(ListUrl(L"collections/", 100, offset) + filter, session, transfer)), ReadCollection);
+        collections.insert(collections.end(), page.items.begin(), page.items.end());
+        if (!page.hasNext || WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) return collections;
+        offset += static_cast<int>(page.items.size());
+    }
+}
+
+UserProfile Store::Profile(int id, const Transfer& transfer) const {
+    const auto requests = Json::array({
+        {{"id", "profile"}, {"operation", "v3_users_retrieve"}, {"params", {{"pk", id}}}},
+        {{"id", "apps"}, {"operation", "v3_apps_list"},
+         {"params", {{"author", id}, {"limit", 5}, {"offset", 0}}}},
+        {{"id", "collections"}, {"operation", "v3_collections_list"},
+         {"params", {{"user_id", id}, {"limit", 20}, {"offset", 0}}}}
+    });
+    const auto response = Json::parse(http_.PostJson(ApiBase() + L"batch/",
+                                      Json{{"requests", requests}}.dump(), JsonLimit, transfer));
+    const auto& results = response.at("results").get_ref<const Json::array_t&>();
+    const auto read = [&](const char* id) -> const Json* {
+        for (const auto& result : results)
+            if (result.at("id") == id && result.at("status") == 200) return &result.at("body");
+        return nullptr;
+    };
+    const auto* user = read("profile");
+    if (!user || user->value("id", 0) != id)
+        throw std::wstring(Tr(L"Не удалось загрузить профиль пользователя.", L"Could not load the user profile."));
+
+    UserProfile profile;
+    profile.name = String(*user, "username");
+    profile.description = String(*user, "description");
+    profile.avatar = String(*user, "avatar_url");
+    profile.website = String(*user, "website");
+    profile.telegram = String(*user, "telegram");
+    profile.discord = String(*user, "discord");
+    profile.openvk = String(*user, "openvk");
+    if (const auto* apps = read("apps")) {
+        auto page = ReadPage<App>(*apps, ReadApp);
+        profile.appCount = page.count;
+        profile.apps = std::move(page.items);
+    }
+    if (const auto* collections = read("collections")) {
+        auto page = ReadPage<UserCollection>(*collections, ReadCollection);
+        profile.collectionsAvailable = true;
+        profile.moreCollections = page.hasNext;
+        profile.collections = std::move(page.items);
+    }
+    return profile;
+}
+
+AppDetails Store::Details(int id, const Transfer& transfer) const {
+    const Json firstPage = {{"pk", id}, {"limit", 100}, {"offset", 0}};
+    const auto requests = Json::array({
+        {{"id", "details"}, {"operation", "v3_apps_retrieve"}, {"params", {{"pk", id}}}},
+        {{"id", "reviews"}, {"operation", "v3_apps_reviews_list"}, {"params", firstPage}},
+        {{"id", "builds"}, {"operation", "v3_apps_distributions_list"}, {"params", firstPage}}
+    });
+    const auto batch = Json::parse(http_.PostJson(ApiBase() + L"batch/",
+                                      Json{{"requests", requests}}.dump(), JsonLimit, transfer));
+    const auto path = AppPath(id);
+    const auto read = [&](auto work) -> std::wstring {
+        try {
+            work();
+            return {};
+        } catch (const std::wstring& error) {
+            if (WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) throw;
+            return error;
+        } catch (const Json::exception&) {
+            return Tr(L"Не удалось прочитать данные LunaStore.", L"Could not read LunaStore data.");
+        }
+    };
+
+    AppDetails result;
+    result.detailsError = read([&] {
+        result.app = ReadDetailedApp(DetailBatchBody(batch, "details", http_, ApiBase() + path, transfer));
+    });
+    if (result.detailsError.empty() && result.app.reviewCount != 0) {
+        const auto reviewsPath = path + L"reviews/";
+        result.app.reviewsUnavailable = !read([&] {
+            auto data = DetailBatchBody(batch, "reviews", http_, ListUrl(reviewsPath, 100, 0), transfer);
+            for (;;) {
+                auto page = ReadPage<Review>(data, ReadReview);
+                if (result.app.reviewCount < 0) result.app.reviewCount = page.count;
+                for (auto& review : page.items) result.app.reviews.push_back(std::move(review));
+                if (!page.hasNext) break;
+                data = Json::parse(http_.Get(ListUrl(reviewsPath, 100,
+                    static_cast<int>(result.app.reviews.size())), JsonLimit, transfer));
+            }
+        }).empty();
+    }
+    const auto buildsPath = path + L"distributions/";
+    result.buildsError = read([&] {
+        result.builds = ReadBuildPages(http_, buildsPath,
+            DetailBatchBody(batch, "builds", http_, ListUrl(buildsPath, 100, 0), transfer), transfer);
+    });
+    return result;
+}
+
+std::vector<Distribution> Store::Builds(int id, const Transfer& transfer) const {
+    const auto path = AppPath(id) + L"distributions/";
+    auto builds = ReadBuildPages(http_, path, Json::parse(http_.Get(ListUrl(path, 100, 0), JsonLimit, transfer)),
+                                 transfer);
+    LoadBuildNotes(id, builds, transfer);
+    return builds;
+}
+
+void Store::LoadBuildNotes(int id, std::vector<Distribution>& builds, const Transfer& transfer) const {
+    std::unordered_map<int, Distribution*> missingNotes;
+    for (auto& build : builds)
+        if (!build.notesKnown) missingNotes.emplace(build.id, &build);
+
+    // Check the documented V2 field for builds whose V3 records omit it.
+    const auto notesUrl = ApiBase().substr(0, ApiBase().size() - 3) + L"method/v2/distribution/by_app/?app_id=" +
+                          std::to_wstring(id) + L"&limit=100&offset=";
+    try {
+        for (int offset = 0; !missingNotes.empty();) {
+            const auto data = Json::parse(http_.Get(notesUrl + std::to_wstring(offset), JsonLimit, transfer));
+            const auto page = ReadPage<std::pair<int, ReleaseNotes>>(data, [](const Json& item) {
+                return std::make_pair(item.at("id").get<int>(), ReadReleaseNotes(item));
+            });
+            for (const auto& note : page.items) {
+                if (!note.second.reported) continue;
+                const auto found = missingNotes.find(note.first);
+                if (found == missingNotes.end()) continue;
+                found->second->notes = note.second.text;
+                found->second->notesKnown = true;
+                missingNotes.erase(found);
+            }
+            if (!page.hasNext) break;
+            offset += static_cast<int>(page.items.size());
+        }
+    } catch (const std::wstring&) {
+        if (WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) throw;
+    } catch (const Json::exception&) {
+        // Keep the downloadable builds when release notes cannot be decoded.
+    }
+}
+
+std::string Store::Banner(const std::wstring& url, const Transfer& transfer) const {
+    return http_.Get(url, BannerLimit, transfer);
+}
+
+std::string Store::Icon(const std::wstring& url, const Transfer& transfer) const {
+    return http_.Get(url, IconLimit, transfer);
+}
+
+std::vector<std::string> Store::Icons(const std::vector<std::wstring>& urls,
+                                      const Transfer& transfer) const {
+    return http_.GetImages(urls, IconLimit, transfer);
+}
+
+std::vector<std::string> Store::Screenshots(const std::vector<std::wstring>& urls,
+                                            const Transfer& transfer) const {
+    return http_.GetImages(urls, ScreenshotLimit, transfer);
+}
+
+std::string Store::Screenshot(const std::wstring& url, const Transfer& transfer) const {
+    return http_.Get(url, ScreenshotLimit, transfer);
+}
+
+std::wstring Store::Download(const Distribution& build, const std::wstring& folder,
+                             const Transfer& transfer) const {
+    return http_.Download(build.url, folder, L"LunaStore-" + std::to_wstring(build.id), transfer);
+}
+
+}
