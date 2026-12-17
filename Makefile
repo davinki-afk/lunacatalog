@@ -33,7 +33,7 @@ obj/md4c.o: third_party/md4c.c third_party/md4c.h | obj
 obj/sqlite3.o: third_party/sqlite3.c third_party/sqlite3.h | obj
 	$(CC) $(CPPFLAGS) -O2 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DEFAULT_MEMSTATUS=0 -c $< -o $@
 
-obj/lunacatalog.res.o: res/lunacatalog.rc res/lunacatalog.manifest res/settings.h res/version.h res/download-pause.ico res/download-resume.ico res/download-start.ico res/download-history.ico res/search-arrow.bmp res/search-arrow-hot.bmp res/rating.png res/account-icons.png LunaCat.ico | obj
+obj/lunacatalog.res.o: res/lunacatalog.rc res/lunacatalog.manifest res/settings.h res/version.h res/download-pause.ico res/download-resume.ico res/download-start.ico res/download-history.ico res/search-arrow.bmp res/search-arrow-hot.bmp res/rating.png res/account-icons.png res/logo.bmp LunaCat.ico | obj
 	$(WINDRES) -I res -i $< -o $@
 
 bin obj:

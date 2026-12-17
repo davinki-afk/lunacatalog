@@ -12,6 +12,7 @@ IDI_DOWNLOAD_START ICON "download-start.ico"
 IDI_DOWNLOAD_HISTORY ICON "download-history.ico"
 IDB_SEARCH_ARROW BITMAP "search-arrow.bmp"
 IDB_SEARCH_ARROW_HOT BITMAP "search-arrow-hot.bmp"
+IDB_LUNASTORE_LOGO BITMAP "logo.bmp"
 IDR_RATING_STARS RCDATA "rating.png"
 IDR_ACCOUNT_ICONS RCDATA "account-icons.png"
 

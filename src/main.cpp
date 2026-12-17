@@ -36,7 +36,7 @@ using namespace luna;
 
 enum Control {
     Back = 100, Refresh, Open, Save, CancelDownload, Exit,
-    Categories, Tiles, Builds, ToggleCategories, ExplorerTiles, StoreCards, ViewMenu, Up, Forward, Home, Downloads, DownloadList, DownloadStop, DownloadRetry, DownloadFolder, Install, DeveloperSite, About, Settings, DownloadHistoryMenu, DownloadHistoryRemove, DownloadHistoryClear, QueueDistribution, DownloadStart, AddToDownloads, DownloadPause, CatalogSearch, RunCatalogSearch, CatalogIcons, CatalogList, CatalogDetails, CatalogDetailsLarge, CopyAppLink, Account, ReviewStars, ReviewTextEdit, ReviewSave, ReviewDelete, ReviewSignIn, MyProfile, Notifications, Collections, AddDefaultCollection, PickCollections, CheckUpdates, CheckUpdatesOnStartup
+    Categories, Tiles, Builds, ToggleCategories, ExplorerTiles, StoreCards, ViewMenu, Up, Forward, Home, Downloads, DownloadList, DownloadStop, DownloadRetry, DownloadFolder, Install, DeveloperSite, About, Settings, DownloadHistoryMenu, DownloadHistoryRemove, DownloadHistoryClear, QueueDistribution, DownloadStart, AddToDownloads, DownloadPause, CatalogSearch, RunCatalogSearch, CatalogIcons, CatalogList, CatalogDetails, CatalogDetailsLarge, CopyAppLink, Account, ReviewStars, ReviewTextEdit, ReviewSave, ReviewDelete, ReviewSignIn, MyProfile, Notifications, Collections, AddDefaultCollection, PickCollections, CheckUpdates, CheckUpdatesOnStartup, OpenInLunaStore
 };
 
 constexpr UINT_PTR PollTimer = 1;
@@ -525,6 +525,7 @@ public:
         if (downloadActionsTheme_) CloseThemeData(downloadActionsTheme_);
         if (paneInstallIcon_) DestroyIcon(paneInstallIcon_);
         if (paneWebsiteIcon_) DestroyIcon(paneWebsiteIcon_);
+        if (paneLunaStoreLogo_) DeleteObject(paneLunaStoreLogo_);
         if (paneAccountIcons_) DeleteObject(paneAccountIcons_);
         if (installArrow_) DeleteObject(installArrow_);
         if (installArrowIcon_) DestroyIcon(installArrowIcon_);
@@ -698,7 +699,7 @@ private:
             GetCursorPos(&point);
             ScreenToClient(pane, &point);
             HWND tree = nullptr;
-            const auto link = self->HitApplicationLink(point);
+            const auto link = self->HitPageAction(point);
             if (self->HitPaneGroup(point.x, point.y) != PaneGroup::None ||
                 self->HitPaneTree(point, tree) || (link && IsWindowEnabled(link))) {
                 SetCursor(LoadCursorW(nullptr, IDC_HAND));
@@ -837,18 +838,21 @@ private:
         return nullptr;
     }
 
-    RECT ApplicationLinkRect(HWND link) const {
-        auto row = BodyContent(BodyRect(ApplicationGroup()));
+    RECT PageActionRect(HWND link) const {
+        auto row = BodyContent(BodyRect(PageActionsGroup()));
         const int height = TreeView_GetItemHeight(tree_);
-        if (link == paneWebsite_) row.top += height;
+        if (ShowingApplication()) {
+            if (link == paneWebsite_) row.top += height;
+            if (link == paneLunaStore_) row.top += 2 * height;
+        }
         row.bottom = row.top + height;
         return row;
     }
 
-    HWND HitApplicationLink(POINT point) const {
-        if (!ShowingApplication()) return nullptr;
-        for (auto link : {paneInstall_, paneWebsite_}) {
-            const auto row = ApplicationLinkRect(link);
+    HWND HitPageAction(POINT point) const {
+        for (auto link : {paneInstall_, paneWebsite_, paneLunaStore_}) {
+            if (!ShowingPageAction(link)) continue;
+            const auto row = PageActionRect(link);
             if (PtInRect(&row, point)) return link;
         }
         return nullptr;
@@ -860,7 +864,7 @@ private:
         const auto item = HitPaneTree(point, tree);
         const auto category = tree == tree_ ? item : nullptr;
         const auto account = tree == accountTree_ ? item : nullptr;
-        const auto link = HitApplicationLink(point);
+        const auto link = HitPageAction(point);
         if (category != hotCategory_ || account != hotAccountItem_ || link != hotPaneLink_) {
             hotCategory_ = category;
             hotAccountItem_ = account;
@@ -870,7 +874,7 @@ private:
     }
 
     void ActivatePanePoint(POINT point) {
-        if (const auto link = HitApplicationLink(point)) {
+        if (const auto link = HitPageAction(point)) {
             if (IsWindowEnabled(link)) {
                 SetFocus(link);
                 Command(GetDlgCtrlID(link));
@@ -950,8 +954,8 @@ private:
             inSizeMove_ = false;
             if (!resizedInSizeMove_) return 0;
             UpdateMenuBackground();
-            if (ShowingApplication() && sidebarVisible_) {
-                const auto group = ApplicationGroup();
+            if (PageActionRows() && sidebarVisible_) {
+                const auto group = PageActionsGroup();
                 InvalidateRect(pane_, &group, FALSE);
             }
             Layout();
@@ -1236,9 +1240,13 @@ private:
         SendMessageW(reviewText_, EM_SETLIMITTEXT, 2000, 0);
         paneInstall_ = ControlWindow(L"BUTTON", Tr(L"Установить…", L"Install…"), WS_TABSTOP | BS_OWNERDRAW, Install, 0, pane_);
         paneWebsite_ = ControlWindow(L"BUTTON", Tr(L"Сайт разработчика", L"Developer website"), WS_TABSTOP | BS_OWNERDRAW, DeveloperSite, 0, pane_);
+        paneLunaStore_ = ControlWindow(L"BUTTON", Tr(L"Открыть в LunaStore", L"Open in LunaStore"),
+                                      WS_TABSTOP | BS_OWNERDRAW, OpenInLunaStore, 0, pane_);
         paneInstallIcon_ = ShellIcon(L"package.msi", FILE_ATTRIBUTE_NORMAL, true);
         paneWebsiteIcon_ = ShellIcon(L"website.url", FILE_ATTRIBUTE_NORMAL, true);
-        for (auto link : {paneInstall_, paneWebsite_, detailInstall_, reviewDelete_, reviewSave_}) {
+        paneLunaStoreLogo_ = static_cast<HBITMAP>(LoadImageW(instance_, MAKEINTRESOURCEW(IDB_LUNASTORE_LOGO),
+                                                           IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION));
+        for (auto link : {paneInstall_, paneWebsite_, paneLunaStore_, detailInstall_, reviewDelete_, reviewSave_}) {
             if (!link || !SetWindowSubclass(link, ActionLinkDispatch, 1, reinterpret_cast<DWORD_PTR>(this)))
                 return false;
         }
@@ -2033,7 +2041,7 @@ private:
         reviewDeleteSnapshot_.Invalidate();
         if (accountTree_) InvalidateRect(accountTree_, nullptr, FALSE);
         for (auto& measure : paneDetailsMeasures_) measure.width = 0;
-        for (auto control : {paneInstall_, paneWebsite_, detailInstall_, reviewStars_, reviewSave_, reviewDelete_}) {
+        for (auto control : {paneInstall_, paneWebsite_, paneLunaStore_, detailInstall_, reviewStars_, reviewSave_, reviewDelete_}) {
             if (control) InvalidateRect(control, nullptr, FALSE);
         }
         sidebarTheme_ = pane_ && visualStyles ? OpenThemeData(pane_, L"ExplorerBar") : nullptr;
@@ -2169,14 +2177,27 @@ private:
     bool ShowingDetails() const { return detail_ && !downloadsVisible_; }
     bool ShowingApplication() const { return ShowingDetails() && !profileId_ && !collectionsVisible_ && !notificationsVisible_; }
 
-    RECT ApplicationGroup() const {
+    bool ShowingProfile() const {
+        return ShowingDetails() && profileId_ && !collectionsVisible_ && !notificationsVisible_;
+    }
+
+    bool ShowingPageAction(HWND link) const {
+        return ShowingApplication() || (link == paneLunaStore_ && ShowingProfile());
+    }
+
+    int PageActionRows() const {
+        return ShowingApplication() ? 3 : ShowingProfile() ? 1 : 0;
+    }
+
+    RECT PageActionsGroup() const {
         const int top = panePadding_.cyTopHeight - paneScroll_;
         return RECT{panePadding_.cxLeftWidth, top, paneWidth_ - panePadding_.cxRightWidth,
-                    top + headerHeight_ + bodyPadding_.cyTopHeight + 2 * TreeView_GetItemHeight(tree_) + bodyPadding_.cyBottomHeight};
+                    top + headerHeight_ + bodyPadding_.cyTopHeight +
+                    PageActionRows() * TreeView_GetItemHeight(tree_) + bodyPadding_.cyBottomHeight};
     }
 
     int FirstPaneGroupTop() const {
-        return ShowingApplication() ? ApplicationGroup().bottom + (shellPane_.gap ? shellPane_.gap : Px(14)) :
+        return PageActionRows() ? PageActionsGroup().bottom + (shellPane_.gap ? shellPane_.gap : Px(14)) :
                                   panePadding_.cyTopHeight - paneScroll_;
     }
 
@@ -2224,9 +2245,9 @@ private:
 
     void ArrangePaneTree() {
         // The native controls keep keyboard navigation and selection off the visible surface.
-        for (auto link : {paneInstall_, paneWebsite_}) {
-            const auto row = ApplicationLinkRect(link);
-            Arrange(link, OffscreenDetailX, 0, row.right - row.left, row.bottom - row.top, ShowingApplication());
+        for (auto link : {paneInstall_, paneWebsite_, paneLunaStore_}) {
+            const auto row = PageActionRect(link);
+            Arrange(link, OffscreenDetailX, 0, row.right - row.left, row.bottom - row.top, ShowingPageAction(link));
         }
         for (auto tree : {accountTree_, tree_}) {
             const auto bounds = PaneTreeBounds(tree);
@@ -2311,9 +2332,10 @@ private:
         }
         Arrange(paneBar_, paneWidth_, 0, scrollWidth, page, needsScroll);
         ArrangePaneTree();
-        const bool changedApplication = ShowingApplication() != paintedApplication_;
-        paintedApplication_ = ShowingApplication();
-        if (changedApplication || previousWidth != paneWidth_ || previousScroll != paneScroll_ || paneLayoutHeight_ != page) {
+        const int actionRows = PageActionRows();
+        const bool changedActions = actionRows != paintedPageActionRows_;
+        paintedPageActionRows_ = actionRows;
+        if (changedActions || previousWidth != paneWidth_ || previousScroll != paneScroll_ || paneLayoutHeight_ != page) {
             // The backdrop is stretched to the viewport, so a change in its size can affect all of it.
             InvalidateRect(pane_, nullptr, FALSE);
         } else {
@@ -2815,11 +2837,16 @@ private:
         const bool disabled = !IsWindowEnabled(link);
         const bool hot = !disabled && link == hotPaneLink_;
         const int width = GetSystemMetrics(SM_CXSMICON), height = GetSystemMetrics(SM_CYSMICON);
-        DrawPaneLinkIcon(dc, install ? paneInstallIcon_ : paneWebsiteIcon_,
-                         row.left + Px(2), row.top + (row.bottom - row.top - height) / 2,
-                         width, height, disabled);
+        const int x = row.left + Px(2);
+        const int y = row.top + (row.bottom - row.top - height) / 2;
+        if (link == paneLunaStore_ && paneLunaStoreLogo_)
+            PaintBitmap(dc, paneLunaStoreLogo_, RECT{x, y, x + width, y + height});
+        else
+            DrawPaneLinkIcon(dc, install ? paneInstallIcon_ : paneWebsiteIcon_, x, y, width, height, disabled);
         RECT text = {row.left + width + Px(5), row.top, row.right - Px(2), row.bottom};
-        const auto label = install ? Tr(L"Установить…", L"Install…") : Tr(L"Сайт разработчика", L"Developer website");
+        const auto label = install ? Tr(L"Установить…", L"Install…") :
+            link == paneWebsite_ ? Tr(L"Сайт разработчика", L"Developer website") :
+                                   Tr(L"Открыть в LunaStore", L"Open in LunaStore");
         SetBkMode(dc, TRANSPARENT);
         TextAt(dc, hot ? underline_ : font_, disabled ? GetSysColor(COLOR_GRAYTEXT) : PaneLinkColor(hot), text, label);
         if (GetFocus() == link && !(SendMessageW(link, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
@@ -2878,12 +2905,15 @@ private:
         const auto dc = paneBuffer_.Begin(screen, paint.rcPaint);
         SetBkMode(dc, TRANSPARENT);
         DrawPaneBackdrop(dc, client);
-        if (ShowingApplication()) {
-            const auto group = ApplicationGroup();
+        if (PageActionRows()) {
+            const auto group = PageActionsGroup();
             const auto body = BodyRect(group);
             DrawGroupBody(dc, body, body);
-            DrawTaskGroup(dc, group, Tr(L"Приложение", L"Application"), PaneGroup::None, true);
-            for (auto link : {paneInstall_, paneWebsite_}) PaintPaneLink(dc, ApplicationLinkRect(link), link);
+            const auto title = ShowingApplication() ? Tr(L"Приложение", L"Application") : Tr(L"Профиль", L"Profile");
+            DrawTaskGroup(dc, group, title, PaneGroup::None, true);
+            for (auto link : {paneInstall_, paneWebsite_, paneLunaStore_}) {
+                if (ShowingPageAction(link)) PaintPaneLink(dc, PageActionRect(link), link);
+            }
         }
         const auto drawTreeGroup = [&](HWND tree, const RECT& group, const RECT& full,
                                        const PaneSlide& slide, PaneGroup id, const wchar_t* title) {
@@ -3641,10 +3671,13 @@ private:
         SetEnabled(detailPickCollections_, ShowingApplication() && !accountJob_);
         UpdateReviewCommands();
         const bool canOpenWebsite = ShowingApplication() && IsWebUrl(app_.developerSite);
+        const bool canOpenLunaStore = IsWebUrl(PageLunaStoreLink());
         const bool paneLinksChanged = (IsWindowEnabled(paneInstall_) != FALSE) != canInstall ||
-                                      (IsWindowEnabled(paneWebsite_) != FALSE) != canOpenWebsite;
+                                      (IsWindowEnabled(paneWebsite_) != FALSE) != canOpenWebsite ||
+                                      (IsWindowEnabled(paneLunaStore_) != FALSE) != canOpenLunaStore;
         SetEnabled(paneInstall_, canInstall);
         SetEnabled(paneWebsite_, canOpenWebsite);
+        SetEnabled(paneLunaStore_, canOpenLunaStore);
         if (paneLinksChanged) InvalidateRect(pane_, nullptr, FALSE);
         if (downloadJob_) {
             const LONG kib = InterlockedCompareExchange(&downloadJob_->downloadedKiB, 0, 0);
@@ -7096,6 +7129,14 @@ private:
         SyncReviewEditor();
     }
 
+    std::wstring PageLunaStoreLink() const {
+        if (!PageActionRows()) return {};
+        const auto website = ActiveServer().Website();
+        if (website.empty()) return {};
+        if (ShowingProfile()) return website + L"profile.php?id=" + std::to_wstring(profileId_);
+        return app_.id > 0 ? ApplicationLink(app_.id) : std::wstring{};
+    }
+
     void OpenWebUrl(const std::wstring& url) const {
         if (!IsWebUrl(url)) return;
         if (reinterpret_cast<INT_PTR>(ShellExecuteW(window_, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
@@ -10236,6 +10277,9 @@ private:
         case Install:
             ChooseDistribution();
             break;
+        case OpenInLunaStore:
+            OpenWebUrl(PageLunaStoreLink());
+            break;
         case DeveloperSite:
             if (ShowingApplication()) OpenWebUrl(app_.developerSite);
             break;
@@ -10326,8 +10370,9 @@ private:
     PaintSnapshot detailAddCollectionSnapshot_, detailPickCollectionsSnapshot_;
     HWND detailPanel_ = nullptr, detailBar_ = nullptr, detailInstall_ = nullptr;
     HWND reviewStars_ = nullptr, reviewText_ = nullptr, reviewSave_ = nullptr, reviewDelete_ = nullptr, reviewSignIn_ = nullptr;
-    HWND paneInstall_ = nullptr, paneWebsite_ = nullptr, preview_ = nullptr;
+    HWND paneInstall_ = nullptr, paneWebsite_ = nullptr, paneLunaStore_ = nullptr, preview_ = nullptr;
     HWND hotActionLink_ = nullptr;
+    HBITMAP paneLunaStoreLogo_ = nullptr;
     HICON paneInstallIcon_ = nullptr, paneWebsiteIcon_ = nullptr;
     PaintSnapshot detailInstallSnapshot_;
     HWND hotPaneLink_ = nullptr;
@@ -10370,7 +10415,7 @@ private:
     bool reviewDraftDirty_ = false, settingReviewText_ = false;
     std::wstring reviewMessage_;
     size_t nextScreenshot_ = 0;
-    bool paintedApplication_ = false;
+    int paintedPageActionRows_ = 0;
     int paintedCategoryId_ = -1, paintedAccountCommand_ = 0;
     HFONT font_ = nullptr, bold_ = nullptr, titleFont_ = nullptr;
     HFONT notificationFont_ = nullptr;
