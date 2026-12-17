@@ -1756,9 +1756,9 @@ private:
         removeIconIndex_ = cancelIcon;
         if (cancelIcon >= 0) reviewDeleteIcon_ = ImageList_GetIcon(toolbarImages_, cancelIcon, ILD_TRANSPARENT);
         const TBBUTTON buttons[] = {
-            {icon(0, 255), Back, 0, BTNS_AUTOSIZE | BTNS_SHOWTEXT,
+            {icon(0, 255), Back, 0, BTNS_AUTOSIZE | BTNS_SHOWTEXT | BTNS_DROPDOWN,
              {}, 0, reinterpret_cast<INT_PTR>(Tr(L"Назад", L"Back"))},
-            {icon(1, 290), Forward, 0, BTNS_BUTTON, {}, 0, reinterpret_cast<INT_PTR>(Tr(L"Вперёд", L"Forward"))},
+            {icon(1, 290), Forward, 0, BTNS_DROPDOWN, {}, 0, reinterpret_cast<INT_PTR>(Tr(L"Вперёд", L"Forward"))},
             {icon(28, 264), Up, 0, BTNS_BUTTON, {}, 0, reinterpret_cast<INT_PTR>(Tr(L"На уровень вверх", L"Up one level"))},
             {0, 0, TBSTATE_ENABLED, BTNS_SEP, {}, 0, 0},
             {homeIcon, Home, TBSTATE_ENABLED, BTNS_AUTOSIZE | BTNS_SHOWTEXT,
@@ -3288,12 +3288,14 @@ private:
     void DrawStoreCard(HDC dc, const RECT& card, const App& app, bool selected,
                        HBITMAP image, int imageIndex) const {
         const auto highContrast = highContrast_;
+        const auto surface = GetSysColor(COLOR_WINDOW);
+        const auto gradientEnd = MixColor(surface, catalogAccent_, 9);
         if (selected) {
             FillRect(dc, &card, GetSysColorBrush(COLOR_HIGHLIGHT));
         } else {
             const auto border = CreateSolidBrush(highContrast ? GetSysColor(COLOR_WINDOWTEXT) : MixColor(GetSysColor(COLOR_WINDOW), catalogAccent_, 42));
             if (highContrast) FillRect(dc, &card, GetSysColorBrush(COLOR_WINDOW));
-            else Gradient(dc, card, GetSysColor(COLOR_WINDOW), MixColor(GetSysColor(COLOR_WINDOW), catalogAccent_, 9));
+            else Gradient(dc, card, surface, gradientEnd);
             if (border) {
                 FrameRect(dc, &card, border);
                 DeleteObject(border);
@@ -3315,11 +3317,16 @@ private:
         TextAt(dc, bold_, selected ? GetSysColor(COLOR_HIGHLIGHTTEXT) :
                CatalogTitleColor(),
                RECT{x, card.top + Px(5), right, card.top + Px(23)}, app.title);
-        const auto& summary = !app.slogan.empty() ? app.slogan :
-                              !app.description.empty() ? app.description : app.platforms;
-        TextAt(dc, font_, GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT),
-               RECT{x, card.top + Px(24), right, card.bottom - Px(27)}, summary,
-               DT_WORDBREAK | DT_END_ELLIPSIS | DT_EDITCONTROL | DT_NOPREFIX);
+        const RECT summaryRect = {x, card.top + Px(24), right, card.bottom - Px(27)};
+        const auto summaryColor = GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT);
+        constexpr UINT summaryFlags = DT_WORDBREAK | DT_END_ELLIPSIS | DT_EDITCONTROL | DT_NOPREFIX;
+        if (!app.slogan.empty() || !app.description.empty()) {
+            const auto background = selected ? GetSysColor(COLOR_HIGHLIGHT) :
+                                    highContrast ? surface : MixColor(surface, gradientEnd, 50);
+            DrawDescriptionPreview(dc, summaryRect, app.slogan.empty() ? app.description : app.slogan,
+                                   summaryColor, background, summaryFlags);
+        } else
+            TextAt(dc, font_, summaryColor, summaryRect, app.platforms, summaryFlags);
 
         const auto action = TileAction(card);
         if (highContrast) FillRect(dc, &action, GetSysColorBrush(COLOR_HIGHLIGHT));
@@ -3414,10 +3421,191 @@ private:
         if ((IsWindowEnabled(control) != FALSE) != enabled) EnableWindow(control, enabled);
     }
 
+    struct NavigationPage {
+        bool home = true;
+        bool downloads = false;
+        int category = 0;
+        std::wstring search;
+        App app;
+        int profile = 0;
+        std::wstring profileName;
+        bool collections = false;
+        int collectionsOwner = 0;
+        bool collectionFromOverview = false;
+        UserCollection collection;
+        bool notifications = false;
+
+        bool SameContent(const NavigationPage& other) const {
+            return home == other.home && category == other.category && search == other.search &&
+                   app.id == other.app.id && profile == other.profile && collections == other.collections &&
+                   collectionsOwner == other.collectionsOwner && collection.id == other.collection.id &&
+                   notifications == other.notifications;
+        }
+
+        bool RequiresAccount() const {
+            return notifications || (collections && !collectionsOwner &&
+                                     (!collection.id || collectionFromOverview));
+        }
+    };
+
+    NavigationPage CurrentNavigationPage() const {
+        NavigationPage page;
+        page.home = home_;
+        page.downloads = downloadsVisible_;
+        page.category = home_ ? 0 : categoryId_;
+        if (!home_) page.search = searchQuery_;
+        page.profile = profileId_;
+        page.profileName = profile_.name;
+        page.collections = collectionsVisible_;
+        if (page.collections) {
+            page.collectionsOwner = collectionsOwner_;
+            page.collection = selectedCollection_;
+            page.collectionFromOverview = collectionFromOverview_;
+        }
+        page.notifications = notificationsVisible_;
+        const bool hasDetail = page.notifications ? notificationsReturnToDetail_ : detail_;
+        const bool hasApp = page.profile ? profileFromApp_ :
+            page.collections ? collectionsReturnToDetail_ : hasDetail;
+        if (hasApp) page.app = app_;
+        return page;
+    }
+
+    class NavigationChange {
+    public:
+        explicit NavigationChange(Window& window) : window_(window), outermost_(!window_.navigationInProgress_) {
+            if (outermost_) {
+                before_ = window_.CurrentNavigationPage();
+                window_.navigationInProgress_ = true;
+            }
+        }
+
+        ~NavigationChange() {
+            if (!outermost_) return;
+            window_.navigationInProgress_ = false;
+            const auto after = window_.CurrentNavigationPage();
+            if (before_.downloads == after.downloads && before_.SameContent(after)) return;
+            window_.backHistory_.push_back(std::move(before_));
+            window_.forwardHistory_.clear();
+            window_.UpdateNavigationCommands();
+        }
+
+    private:
+        Window& window_;
+        bool outermost_;
+        NavigationPage before_;
+    };
+
+    void UpdateNavigationCommands() {
+        ToolState(TB_ENABLEBUTTON, Back, !backHistory_.empty());
+        ToolState(TB_ENABLEBUTTON, Forward, !forwardHistory_.empty());
+    }
+
+    void SetDownloadsVisible(bool visible) {
+        downloadsVisible_ = visible;
+        UpdateDownloadButtons();
+        Layout();
+        UpdateCommands();
+        SetFocus(visible ? downloads_ : ShowingDetails() ? detailPanel_ : home_ ? homePanel_ : tiles_);
+        if (visible) LoadNextDownloadIcon();
+    }
+
+    void RestoreNavigationPage(const NavigationPage& page) {
+        if (!page.SameContent(CurrentNavigationPage())) {
+            if (page.home) {
+                ShowHome();
+            } else {
+                const auto category = std::find_if(categories_.begin(), categories_.end(),
+                    [&](const Category& item) { return item.id == page.category; });
+                const auto row = static_cast<size_t>(category - categories_.begin());
+                fillingTree_ = true;
+                TreeView_SelectItem(tree_, row < categoryRows_.size() ? categoryRows_[row] : TreeView_GetRoot(tree_));
+                fillingTree_ = false;
+                const bool searchChanged = searchQuery_ != page.search;
+                searchQuery_ = page.search;
+                SetWindowTextW(searchEdit_, searchQuery_.c_str());
+                SelectCategory(page.category);
+                if (searchChanged && loadedCategory_ == page.category) ShowFilteredApps();
+            }
+            if (page.app.id) OpenDetails(page.app);
+            if (page.profile) ShowUserProfile(page.profile, page.profileName);
+            if (page.collections && (!page.collection.id || page.collectionFromOverview))
+                ShowCollections(page.collectionsOwner);
+            if (page.collection.id) ShowCollection(page.collection);
+            if (page.notifications) ShowNotifications();
+        }
+        SetDownloadsVisible(page.downloads);
+    }
+
+    void NavigateHistory(bool forward, size_t offset = 0) {
+        auto& source = forward ? forwardHistory_ : backHistory_;
+        auto& destination = forward ? backHistory_ : forwardHistory_;
+        if (!offset) {
+            while (!source.empty() && source.back().RequiresAccount() && !accountSession_) source.pop_back();
+        }
+        if (offset >= source.size()) {
+            UpdateNavigationCommands();
+            return;
+        }
+        const auto target = source.size() - offset - 1;
+        if (source[target].RequiresAccount() && (!accountSession_ || accountJob_)) return;
+        destination.push_back(CurrentNavigationPage());
+        while (source.size() - 1 > target) {
+            destination.push_back(std::move(source.back()));
+            source.pop_back();
+        }
+        auto page = std::move(source.back());
+        source.pop_back();
+        navigationInProgress_ = true;
+        RestoreNavigationPage(page);
+        navigationInProgress_ = false;
+        UpdateNavigationCommands();
+    }
+
+    std::wstring NavigationPageTitle(const NavigationPage& page) const {
+        if (page.downloads) return Tr(L"Загрузки", L"Downloads");
+        if (page.notifications) return Tr(L"Уведомления", L"Notifications");
+        if (page.collections) {
+            if (!page.collection.title.empty()) return page.collection.title;
+            return Tr(L"Коллекции", L"Collections");
+        }
+        if (page.profile) return page.profileName.empty() ? Tr(L"Профиль", L"Profile") : page.profileName;
+        if (page.app.id && !page.app.title.empty()) return page.app.title;
+        if (page.home) return Tr(L"Домой", L"Home");
+        if (!page.search.empty()) return Tr(L"Поиск: ", L"Search: ") + page.search;
+        const auto category = std::find_if(categories_.begin(), categories_.end(),
+            [&](const Category& item) { return item.id == page.category; });
+        return category == categories_.end() ? Tr(L"Все приложения", L"All applications") : category->name;
+    }
+
+    void ShowNavigationMenu(int buttonId) {
+        const bool forward = buttonId == Forward;
+        const auto& history = forward ? forwardHistory_ : backHistory_;
+        if (history.empty()) return;
+
+        RECT button = {};
+        if (!SendMessageW(toolbar_, TB_GETRECT, buttonId, reinterpret_cast<LPARAM>(&button))) return;
+        MapWindowPoints(toolbar_, nullptr, reinterpret_cast<POINT*>(&button), 2);
+        const auto menu = CreatePopupMenu();
+        if (!menu) return;
+        constexpr size_t maxItems = 10;
+        const auto count = (std::min)(history.size(), maxItems);
+        for (size_t i = 0; i < count; ++i) {
+            const auto& page = history[history.size() - i - 1];
+            auto title = NavigationPageTitle(page);
+            for (size_t pos = 0; (pos = title.find(L'&', pos)) != std::wstring::npos; pos += 2)
+                title.insert(pos, 1, L'&');
+            const bool available = !page.RequiresAccount() || (accountSession_ && !accountJob_);
+            AppendMenuW(menu, MF_STRING | (available ? MF_ENABLED : MF_GRAYED), i + 1, title.c_str());
+        }
+        const auto choice = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON |
+            TPM_RETURNCMD | TPM_NONOTIFY, button.left, button.bottom, 0, window_, nullptr);
+        DestroyMenu(menu);
+        if (choice > 0) NavigateHistory(forward, static_cast<size_t>(choice - 1));
+    }
+
     void UpdateCommands() {
-        ToolState(TB_ENABLEBUTTON, Back, downloadsVisible_ || detail_ || !home_);
+        UpdateNavigationCommands();
         ToolState(TB_ENABLEBUTTON, Up, downloadsVisible_ || detail_ || !home_);
-        ToolState(TB_ENABLEBUTTON, Forward, !detail_ && !home_ && !downloadsVisible_ && forwardCategory_ == categoryId_ && forwardApp_ != 0);
         const bool canOpen = !downloadsVisible_ && (selectedCollection_.id && !notificationsVisible_ ?
             ListView_GetNextItem(tiles_, -1, LVNI_SELECTED) >= 0 : !detail_ && (home_
             ? homeFocus_ >= 0 && static_cast<size_t>(homeFocus_) < homeEntries_.size() && homeEntries_[homeFocus_].CanOpen()
@@ -3842,6 +4030,7 @@ private:
     }
 
     void ApplySearch() {
+        NavigationChange navigation(*this);
         wchar_t text[257] = {};
         GetWindowTextW(searchEdit_, text, ARRAYSIZE(text));
         std::wstring query(text);
@@ -4613,6 +4802,7 @@ private:
     }
 
     void ShowHome() {
+        NavigationChange navigation(*this);
         CloseUserProfile();
         if (!home_ || detail_ || downloadsVisible_) Stop(browseJob_);
         if (!searchQuery_.empty()) {
@@ -4643,6 +4833,7 @@ private:
     }
 
     void SelectCategory(int id) {
+        NavigationChange navigation(*this);
         if (!home_ && !downloadsVisible_ && !detail_ && id == categoryId_) return;
         if (id != 0 && !searchQuery_.empty()) ClearSearch();
         CloseUserProfile();
@@ -4734,6 +4925,7 @@ private:
     }
 
     void OpenDetails(const App& app) {
+        NavigationChange navigation(*this);
         CloseUserProfile();
         ClearDetailMedia();
         detail_ = true;
@@ -4744,10 +4936,6 @@ private:
         reviewDraftDirty_ = false;
         reviewMessage_.clear();
         LoadDetailMedia();
-        if (!home_) {
-            forwardCategory_ = categoryId_;
-            forwardApp_ = app_.id;
-        }
         builds_ = {};
         detailNotesLoaded_ = false;
         Describe();
@@ -4811,6 +4999,7 @@ private:
     }
 
     void ShowUserProfile(int id, const std::wstring& name = {}) {
+        NavigationChange navigation(*this);
         if (id <= 0) return;
         CloseNotifications();
         if (collectionsVisible_) {
@@ -4928,6 +5117,7 @@ private:
     }
 
     void BackFromCollections() {
+        NavigationChange navigation(*this);
         if (selectedCollection_.id && collectionFromOverview_) {
             Stop(collectionsJob_);
             ++collectionsGeneration_;
@@ -4963,6 +5153,7 @@ private:
     }
 
     void ShowCollection(const UserCollection& collection) {
+        NavigationChange navigation(*this);
         if (collection.id <= 0) return;
         const auto selected = collection;
         const bool own = collectionsVisible_ && !collectionsOwner_;
@@ -5130,6 +5321,7 @@ private:
     }
 
     void ShowNotifications() {
+        NavigationChange navigation(*this);
         if (accountJob_) return;
         if (!notificationsVisible_ && !accountSession_) {
             Command(Account);
@@ -5202,6 +5394,7 @@ private:
     }
 
     void ShowCollections(int owner) {
+        NavigationChange navigation(*this);
         if (!owner && (!accountSession_ || accountJob_)) {
             if (!accountSession_) Command(Account);
             return;
@@ -5651,6 +5844,51 @@ private:
                box.right - AlertInset(), box.top + AlertTitleHeight()}, style.title);
     }
 
+    bool DrawRichDescription(HDC dc, HWND control, const RECT& rect) const {
+        // Format against the destination DC even when the RichEdit window is hidden.
+        const int saved = SaveDC(dc);
+        if (!saved) return false;
+        IntersectClipRect(dc, rect.left, rect.top, rect.right, rect.bottom);
+        POINT origin = {};
+        GetViewportOrgEx(dc, &origin);
+        SetViewportOrgEx(dc, 0, 0, nullptr);
+        const int dpiX = GetDeviceCaps(dc, LOGPIXELSX);
+        const int dpiY = GetDeviceCaps(dc, LOGPIXELSY);
+        const RECT area = {MulDiv(origin.x + rect.left, 1440, dpiX),
+                           MulDiv(origin.y + rect.top, 1440, dpiY),
+                           MulDiv(origin.x + rect.right, 1440, dpiX),
+                           MulDiv(origin.y + rect.bottom, 1440, dpiY)};
+        FORMATRANGE range = {dc, dc, area, area, {0, -1}};
+        const auto rendered = SendMessageW(control, EM_FORMATRANGE, TRUE, reinterpret_cast<LPARAM>(&range));
+        SendMessageW(control, EM_FORMATRANGE, FALSE, 0);
+        RestoreDC(dc, saved);
+        return rendered > 0;
+    }
+
+    void DrawDescriptionPreview(HDC dc, const RECT& rect, const std::wstring& text,
+                                COLORREF color, COLORREF background, UINT flags) const {
+        if (rect.left >= rect.right || rect.top >= rect.bottom || !RectVisible(dc, &rect)) return;
+        auto& block = descriptionPreview_;
+        if (richEdit_ && !block.control) {
+            block.control = ControlWindow(RICHEDIT_CLASSW, L"", ES_MULTILINE | ES_READONLY);
+            block.rich = block.control != nullptr;
+        }
+        if (block.rich) {
+            RenderDetailText(block, text);
+            SendMessageW(block.control, EM_SETBKGNDCOLOR, 0, background);
+            if (color != GetSysColor(COLOR_WINDOWTEXT) || highContrast_) {
+                CHARFORMAT2W format = {};
+                format.cbSize = sizeof(format);
+                format.dwMask = CFM_COLOR;
+                format.crTextColor = color;
+                SendMessageW(block.control, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&format));
+            }
+            if (DrawRichDescription(dc, block.control, rect)) return;
+        }
+        const auto plain = SummarizeDescription(text);
+        TextAt(dc, font_, color, rect, plain, flags);
+    }
+
     void DrawDetailText(HDC dc, const DetailTextBlock& block, int width, int height) const {
         RECT formatting = {};
         SendMessageW(block.control, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&formatting));
@@ -5658,28 +5896,7 @@ private:
             formatting = {0, 0, width, height};
         formatting.bottom = height;
 
-        if (block.rich) {
-            // RichEdit can skip WM_PRINT when the live window is outside the viewport.
-            // Format against the bitmap DC so visibility of the window is irrelevant.
-            const int dpiX = GetDeviceCaps(dc, LOGPIXELSX);
-            const int dpiY = GetDeviceCaps(dc, LOGPIXELSY);
-            const int saved = SaveDC(dc);
-            if (saved) {
-                POINT origin = {};
-                GetViewportOrgEx(dc, &origin);
-                SetViewportOrgEx(dc, 0, 0, nullptr);
-                const RECT area = {MulDiv(origin.x + formatting.left, 1440, dpiX),
-                                   MulDiv(origin.y + formatting.top, 1440, dpiY),
-                                   MulDiv(origin.x + formatting.right, 1440, dpiX),
-                                   MulDiv(origin.y + height, 1440, dpiY)};
-                FORMATRANGE range = {dc, dc, area, area, {0, -1}};
-                const auto rendered = SendMessageW(block.control, EM_FORMATRANGE, TRUE,
-                                                   reinterpret_cast<LPARAM>(&range));
-                SendMessageW(block.control, EM_FORMATRANGE, FALSE, 0);
-                RestoreDC(dc, saved);
-                if (rendered > 0) return;
-            }
-        }
+        if (block.rich && DrawRichDescription(dc, block.control, formatting)) return;
 
         const int length = GetWindowTextLengthW(block.control);
         std::wstring plain(length + 1, L'\0');
@@ -6542,8 +6759,12 @@ private:
         const int titleRight = (std::max)(titleX, right - Px(96));
         const int y = -scroll;
         TextAt(dc, titleFont_, textColor, RECT{titleX, y + Px(11), titleRight, y + Px(41)}, app_.title);
-        TextAt(dc, font_, textColor, RECT{titleX, y + Px(42), titleRight, y + Px(59)},
-               app_.slogan.empty() ? app_.version : app_.slogan);
+        const RECT slogan = {titleX, y + Px(42), titleRight, y + Px(59)};
+        if (app_.slogan.empty())
+            TextAt(dc, font_, textColor, slogan, app_.version);
+        else
+            DrawDescriptionPreview(dc, slogan, app_.slogan, textColor, GetSysColor(COLOR_WINDOW),
+                                   DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         const auto author = DetailAuthorText();
         const auto publisher = DetailPublisherText();
         auto publisherRect = publisherLinkBounds_;
@@ -6791,7 +7012,6 @@ private:
             auto& block = section.blocks[i];
             block.alert = content[i].alert;
             block.hasText = content[i].text.find_first_not_of(L" \t\r\n") != std::wstring::npos;
-            block.links.clear();
             if (!block.hasText) {
                 block.height = 0;
                 if (block.control) ShowWindow(block.control, SW_HIDE);
@@ -6819,7 +7039,8 @@ private:
         }
     }
 
-    void RenderDetailText(DetailTextBlock& block, const std::wstring& text) {
+    void RenderDetailText(DetailTextBlock& block, const std::wstring& text) const {
+        block.links.clear();
         if (block.rich) {
             auto formatted = FormatDescription(text);
             if (!formatted.rtf.empty()) {
@@ -7206,8 +7427,8 @@ private:
             const int titleTop = app.slogan.empty() ? Px(28) : Px(16);
             TextAt(dc, titleFont_, color, RECT{left, titleTop, right, titleTop + Px(34)}, app.title);
             if (!app.slogan.empty())
-                TextAt(dc, font_, color, RECT{left, Px(50), right, Px(79)}, app.slogan,
-                       DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+                DrawDescriptionPreview(dc, RECT{left, Px(50), right, Px(79)}, app.slogan, color,
+                       highContrast_ ? GetSysColor(COLOR_WINDOW) : RGB(255, 255, 255), DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
         RECT table = {};
         if (versions_ && GetWindowRect(versions_, &table)) {
@@ -8280,7 +8501,8 @@ private:
         detail_ = false;
         paneScroll_ = 0;
         overlay_.clear();
-        forwardApp_ = 0;
+        backHistory_.clear();
+        forwardHistory_.clear();
         StopIcons();
 
         if (bannerBitmap_) DeleteObject(bannerBitmap_);
@@ -9086,6 +9308,7 @@ private:
         if (header.hwndFrom == toolbar_ && header.code == TBN_DROPDOWN) {
             const auto& drop = reinterpret_cast<const NMTOOLBARW&>(header);
             if (drop.iItem == ViewMenu) ShowViewMenu();
+            else if (drop.iItem == Back || drop.iItem == Forward) ShowNavigationMenu(drop.iItem);
         }
         if (header.hwndFrom == downloads_) {
             if (header.code == LVN_ITEMCHANGED) UpdateDownloadButtons();
@@ -9873,14 +10096,11 @@ private:
         case Home:
             ShowHome();
             break;
-        case Downloads:
-            downloadsVisible_ = !downloadsVisible_;
-            UpdateDownloadButtons();
-            Layout();
-            UpdateCommands();
-            SetFocus(downloadsVisible_ ? downloads_ : toolbar_);
-            if (downloadsVisible_) LoadNextDownloadIcon();
+        case Downloads: {
+            NavigationChange navigation(*this);
+            SetDownloadsVisible(!downloadsVisible_);
             break;
+        }
         case DownloadHistoryMenu: {
             RECT button = {};
             SendMessageW(downloadActions_, TB_GETRECT, DownloadHistoryMenu, reinterpret_cast<LPARAM>(&button));
@@ -9918,7 +10138,13 @@ private:
             ManageDownload(command);
             break;
         case Back:
-        case Up:
+            NavigateHistory(false);
+            break;
+        case Forward:
+            NavigateHistory(true);
+            break;
+        case Up: {
+            NavigationChange navigation(*this);
             if (downloadsVisible_) {
                 Command(Downloads);
             } else if (notificationsVisible_) {
@@ -9944,13 +10170,7 @@ private:
                 ShowHome();
             }
             break;
-        case Forward:
-            if (!detail_ && categoryId_ == forwardCategory_) {
-                const auto found = std::find_if(apps_.items.begin(), apps_.items.end(),
-                    [this](const App& app) { return app.id == forwardApp_; });
-                if (found != apps_.items.end()) OpenApp(static_cast<int>(found - apps_.items.begin()));
-            }
-            break;
+        }
         case CatalogIcons: SetCatalogView(CatalogView::Icons); break;
         case CatalogList: SetCatalogView(CatalogView::List); break;
         case CatalogDetails: SetCatalogView(CatalogView::Details); break;
@@ -10092,6 +10312,7 @@ private:
     HICON installArrowIcon_ = nullptr, reviewDeleteIcon_ = nullptr;
     int removeIconIndex_ = -1;
     HMODULE richEdit_ = nullptr;
+    mutable DetailTextBlock descriptionPreview_;
     HBITMAP appIcon_ = nullptr, previewImage_ = nullptr;
     std::vector<HBITMAP> screenshots_;
     std::vector<RECT> screenshotRects_;
@@ -10273,7 +10494,8 @@ private:
     RECT publisherLinkBounds_ = {};
     int categoryId_ = 0, loadedCategory_ = -1, tileHeight_ = -1;
     int tileColumns_ = -1;
-    int forwardCategory_ = -1, forwardApp_ = 0;
+    std::vector<NavigationPage> backHistory_, forwardHistory_;
+    bool navigationInProgress_ = false;
     size_t iconCursor_ = 0, categoryIconCursor_ = 0;
     std::unordered_map<std::wstring, int> tileIconIndices_;
     int retainedTileImages_ = 0;
@@ -10304,7 +10526,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         Window client(instance, languages);
         const auto window = client.Create(show);
         if (window) {
-            ACCEL keys[] = {{FVIRTKEY, VK_F5, Refresh}, {FVIRTKEY | FALT, VK_LEFT, Back}};
+            ACCEL keys[] = {{FVIRTKEY, VK_F5, Refresh}, {FVIRTKEY | FALT, VK_LEFT, Back},
+                            {FVIRTKEY | FALT, VK_RIGHT, Forward}};
             const auto accelerators = CreateAcceleratorTableW(keys, ARRAYSIZE(keys));
             MSG message = {};
             BOOL received;
