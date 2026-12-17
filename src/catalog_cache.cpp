@@ -1,6 +1,7 @@
 #include "catalog_cache.h"
 #include "localization.h"
 #include "sqlite3.h"
+#include "json.hpp"
 
 #include <shlobj.h>
 #include <algorithm>
@@ -25,6 +26,13 @@ std::wstring CacheFile(const std::wstring& folder, CatalogLanguage language) {
         base + L"-" + Locale(language).code + L".sqlite3";
 }
 
+enum class Storage { Media, Directory, Downloads };
+
+std::wstring SplitFile(Storage storage) {
+    const auto name = storage == Storage::Media ? L"media" : storage == Storage::Directory ? L"directory" : L"downloads";
+    return CacheFolder() + L"\\" + name + ServerNamespace() + L".sqlite3";
+}
+
 struct Database {
     sqlite3* db = nullptr;
 
@@ -35,6 +43,14 @@ struct Database {
     }
 
     void MigrateCache();
+    void SplitCache();
+
+    void OpenSplit(Storage storage) {
+        Database catalog;
+        catalog.Open();
+        Check(sqlite3_open16(SplitFile(storage).c_str(), &db));
+        Check(sqlite3_busy_timeout(db, 1000));
+    }
 
     void Open(CatalogLanguage language = CatalogLanguage::Russian) {
         const auto folder = CacheFolder();
@@ -43,6 +59,7 @@ struct Database {
         Check(sqlite3_open16(CacheFile(folder, language).c_str(), &db));
         Check(sqlite3_busy_timeout(db, 1000));
         MigrateCache();
+        if (language == CatalogLanguage::Russian) SplitCache();
     }
 };
 
@@ -82,7 +99,7 @@ void Database::MigrateCache() {
         Statement row(*this, "PRAGMA user_version");
         return row.Next() ? sqlite3_column_int(row.stmt, 0) : 0;
     };
-    if (version() >= 2) return;
+    if (version() >= 4) return;
     Execute("BEGIN IMMEDIATE");
     if (version() < 1) {
         Execute("PRAGMA encoding='UTF-8';"
@@ -120,7 +137,70 @@ void Database::MigrateCache() {
                 "CREATE TABLE platforms(position INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL);"
                 "PRAGMA user_version=2;");
     }
+    if (version() < 3) {
+        Execute("CREATE TABLE app_publishers(app_id INTEGER PRIMARY KEY, name TEXT NOT NULL, user_id INTEGER NOT NULL);"
+                "PRAGMA user_version=3;");
+    }
+    if (version() < 4) {
+        Execute("INSERT INTO cache_policy VALUES (3,1), (4,7), (5,1);"
+                "CREATE TABLE cache_snapshots(kind INTEGER, language INTEGER, scope TEXT, data BLOB NOT NULL,"
+                " saved_at INTEGER NOT NULL, PRIMARY KEY(kind,language,scope)) WITHOUT ROWID;"
+                "PRAGMA user_version=4;");
+    }
     Execute("COMMIT");
+}
+
+void Database::SplitCache() {
+    const auto version = [&] {
+        Statement row(*this, "PRAGMA user_version");
+        return row.Next() ? sqlite3_column_int(row.stmt, 0) : 0;
+    };
+    if (version() >= 5) return;
+    const auto attach = [&](const char* sql, Storage storage) {
+        Statement query(*this, sql);
+        query.Bind(1, SplitFile(storage));
+        query.Write();
+    };
+    attach("ATTACH DATABASE ? AS media", Storage::Media);
+    attach("ATTACH DATABASE ? AS directory", Storage::Directory);
+    attach("ATTACH DATABASE ? AS downloads", Storage::Downloads);
+    Execute("BEGIN IMMEDIATE");
+    if (version() < 5) {
+        Execute("CREATE TABLE IF NOT EXISTS media.cache_media(kind INTEGER, url TEXT, data BLOB NOT NULL,"
+                " saved_at INTEGER NOT NULL, PRIMARY KEY(kind,url)) WITHOUT ROWID;"
+                "CREATE TABLE IF NOT EXISTS directory.cache_snapshots(kind INTEGER, language INTEGER, scope TEXT,"
+                " data BLOB NOT NULL, saved_at INTEGER NOT NULL, PRIMARY KEY(kind,language,scope)) WITHOUT ROWID;"
+                "CREATE TABLE IF NOT EXISTS downloads.download_history(id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " build INTEGER NOT NULL, version TEXT, url TEXT, title TEXT, folder TEXT,"
+                " file TEXT, error TEXT, icon TEXT, date TEXT, state INTEGER NOT NULL,"
+                " distribution_type INTEGER NOT NULL DEFAULT 0, archive_path TEXT);");
+        bool hasHistory = false, hasManifest = false;
+        {
+            Statement columns(*this, "PRAGMA main.table_info(download_history)");
+            while (columns.Next()) {
+                hasHistory = true;
+                if (columns.Text(1) == L"distribution_type") hasManifest = true;
+            }
+        }
+        if (hasHistory) {
+            if (hasManifest)
+                Execute("INSERT INTO downloads.download_history SELECT * FROM main.download_history;");
+            else
+                Execute("INSERT INTO downloads.download_history SELECT *,0,NULL FROM main.download_history;");
+            Execute("INSERT INTO downloads.sqlite_sequence(name,seq)"
+                    " SELECT name,seq FROM main.sqlite_sequence WHERE name='download_history'"
+                    " AND NOT EXISTS (SELECT 1 FROM downloads.sqlite_sequence WHERE name='download_history');"
+                    "UPDATE downloads.sqlite_sequence SET seq=max(seq,coalesce("
+                    " (SELECT seq FROM main.sqlite_sequence WHERE name='download_history'),seq))"
+                    " WHERE name='download_history'; DROP TABLE main.download_history;");
+        }
+        Execute("INSERT INTO media.cache_media SELECT * FROM main.cache_media;"
+                "INSERT INTO directory.cache_snapshots SELECT * FROM main.cache_snapshots WHERE kind IN (4,5);"
+                "DROP TABLE main.cache_media; DELETE FROM main.cache_snapshots WHERE kind IN (4,5);"
+                "PRAGMA main.user_version=5;");
+    }
+    Execute("COMMIT");
+    Execute("DETACH DATABASE downloads; DETACH DATABASE directory; DETACH DATABASE media;");
 }
 
 enum class ListScope { Home, Categories, Apps, Platforms };
@@ -150,28 +230,7 @@ bool HasFreshList(const Database& db, CatalogLanguage language, ListScope scope,
 }
 
 void OpenDownloadHistory(Database& db) {
-    db.Open();
-    db.Execute("CREATE TABLE IF NOT EXISTS download_history(id INTEGER PRIMARY KEY AUTOINCREMENT,"
-               " build INTEGER NOT NULL, version TEXT, url TEXT, title TEXT, folder TEXT,"
-               " file TEXT, error TEXT, icon TEXT, date TEXT, state INTEGER NOT NULL);");
-    bool hasManifest = false;
-    {
-        Statement columns(db, "PRAGMA table_info(download_history)");
-        while (columns.Next()) {
-            if (columns.Text(1) == L"distribution_type") hasManifest = true;
-        }
-    }
-    if (!hasManifest) {
-        db.Execute("BEGIN IMMEDIATE");
-        Statement columns(db, "PRAGMA table_info(download_history)");
-        while (columns.Next()) {
-            if (columns.Text(1) == L"distribution_type") hasManifest = true;
-        }
-        if (!hasManifest)
-            db.Execute("ALTER TABLE download_history ADD distribution_type INTEGER NOT NULL DEFAULT 0;"
-                       "ALTER TABLE download_history ADD archive_path TEXT;");
-        db.Execute("COMMIT");
-    }
+    db.OpenSplit(Storage::Downloads);
 }
 
 App ReadAppRow(const Statement& rows) {
@@ -188,10 +247,12 @@ App ReadAppRow(const Statement& rows) {
     app.demo = sqlite3_column_int(rows.stmt, 9) != 0;
     app.price = sqlite3_column_double(rows.stmt, 10);
     app.platformCodes = SplitPlatformCodes(rows.Text(11));
+    app.publisher = rows.Text(12);
+    app.publisherId = sqlite3_column_int(rows.stmt, 13);
     return app;
 }
 
-void WriteAppRow(Statement& upsert, const App& app) {
+void WriteAppRow(Statement& upsert, Statement& publisher, const App& app) {
     upsert.Bind(1, app.id);
     upsert.Bind(2, app.title);
     upsert.Bind(3, app.author);
@@ -205,11 +266,16 @@ void WriteAppRow(Statement& upsert, const App& app) {
     upsert.Bind(11, app.price);
     upsert.Bind(12, JoinPlatformCodes(app.platformCodes));
     upsert.Write();
+    publisher.Bind(1, app.id);
+    publisher.Bind(2, app.publisher);
+    publisher.Bind(3, app.publisherId);
+    publisher.Write();
 }
 
 void RemoveUnreferencedApps(const Database& db) {
     db.Execute("DELETE FROM apps WHERE NOT EXISTS (SELECT 1 FROM section_apps WHERE app_id=apps.id)"
-               " AND NOT EXISTS (SELECT 1 FROM home_apps WHERE app_id=apps.id)");
+               " AND NOT EXISTS (SELECT 1 FROM home_apps WHERE app_id=apps.id);"
+               "DELETE FROM app_publishers WHERE NOT EXISTS (SELECT 1 FROM apps WHERE id=app_publishers.app_id);");
 }
 
 void PruneCacheRows(const Database& db, bool endSession, int catalogDays) {
@@ -226,11 +292,11 @@ void PruneCacheRows(const Database& db, bool endSession, int catalogDays) {
                " (SELECT 1 FROM cache_list_age WHERE scope=2 AND id=section_apps.section_id);"
                "DELETE FROM sections WHERE NOT EXISTS (SELECT 1 FROM cache_list_age WHERE scope=2 AND id=sections.id);");
     RemoveUnreferencedApps(db);
-    Statement images(db, "DELETE FROM cache_media WHERE EXISTS (SELECT 1 FROM cache_policy p"
-                         " WHERE p.kind=cache_media.kind AND ((? AND p.days=0) OR"
-                         " (p.days>0 AND saved_at<=unixepoch()-p.days*86400)))");
-    images.Bind(1, endSession ? 1 : 0);
-    images.Write();
+    Statement snapshots(db, "DELETE FROM cache_snapshots WHERE EXISTS (SELECT 1 FROM cache_policy p"
+                            " WHERE p.kind=cache_snapshots.kind AND ((? AND p.days=0) OR"
+                            " (p.days>0 AND saved_at<=unixepoch()-p.days*86400)))");
+    snapshots.Bind(1, endSession ? 1 : 0);
+    snapshots.Write();
 }
 
 }
@@ -240,7 +306,8 @@ CacheSettings ReadCacheSettings() {
     db.Open();
     Statement rows(db, "SELECT days FROM cache_policy ORDER BY kind");
     CacheSettings settings;
-    for (auto field : {&settings.catalog, &settings.icons, &settings.screenshots}) {
+    for (auto field : {&settings.catalog, &settings.icons, &settings.screenshots,
+                       &settings.distributions, &settings.collections, &settings.users}) {
         if (rows.Next()) *field = static_cast<CacheLifetime>(sqlite3_column_int(rows.stmt, 0));
     }
     return settings;
@@ -252,48 +319,111 @@ void SaveCacheSettings(const CacheSettings& settings) {
     db.Execute("BEGIN IMMEDIATE");
     Statement row(db, "UPDATE cache_policy SET days=? WHERE kind=?");
     int kind = 0;
-    for (const auto lifetime : {settings.catalog, settings.icons, settings.screenshots}) {
+    for (const auto lifetime : {settings.catalog, settings.icons, settings.screenshots,
+                                settings.distributions, settings.collections, settings.users}) {
         row.Bind(1, static_cast<int>(lifetime));
         row.Bind(2, kind++);
         row.Write();
     }
-    PruneCacheRows(db, false, static_cast<int>(settings.catalog));
     db.Execute("COMMIT");
+    PruneCache(false);
+}
+
+namespace {
+
+int CacheDays(const CacheSettings& settings, CacheKind kind) {
+    switch (kind) {
+    case CacheKind::Icons: return static_cast<int>(settings.icons);
+    case CacheKind::Screenshots: return static_cast<int>(settings.screenshots);
+    case CacheKind::Distributions: return static_cast<int>(settings.distributions);
+    case CacheKind::Collections: return static_cast<int>(settings.collections);
+    case CacheKind::Users: return static_cast<int>(settings.users);
+    default: return static_cast<int>(settings.catalog);
+    }
+}
+
+void PruneSplitRows(const Database& db, Storage storage, bool endSession, const CacheSettings& settings) {
+    if (storage == Storage::Downloads) return;
+    const bool media = storage == Storage::Media;
+    Statement rows(db, media ?
+        "DELETE FROM cache_media WHERE kind=? AND ((? AND ?=0) OR (? > 0 AND saved_at<=unixepoch()-?*86400))" :
+        "DELETE FROM cache_snapshots WHERE kind=? AND ((? AND ?=0) OR (? > 0 AND saved_at<=unixepoch()-?*86400))");
+    for (const auto kind : {media ? CacheKind::Icons : CacheKind::Collections,
+                            media ? CacheKind::Screenshots : CacheKind::Users}) {
+        rows.Bind(1, static_cast<int>(kind));
+        rows.Bind(2, endSession ? 1 : 0);
+        const int days = CacheDays(settings, kind);
+        for (int parameter = 3; parameter <= 5; ++parameter) rows.Bind(parameter, days);
+        rows.Write();
+    }
+}
+
+void VacuumCache(const Database& db) {
+    const auto result = sqlite3_exec(db.db, "VACUUM", nullptr, nullptr, nullptr);
+    if (result != SQLITE_OK)
+        throw std::wstring(result == SQLITE_BUSY || result == SQLITE_LOCKED ?
+            Tr(L"База занята. Повторите оптимизацию позже.", L"The database is busy. Try optimizing it again later.") :
+            Tr(L"Не удалось оптимизировать базу данных.", L"Could not optimize the database."));
+}
+
 }
 
 void PruneCache(bool endSession) {
     const auto folder = CacheFolder();
-    const int days = static_cast<int>(ReadCacheSettings().catalog);
+    const auto settings = ReadCacheSettings();
     for (const auto& locale : CatalogLocales()) {
         if (GetFileAttributesW(CacheFile(folder, locale.language).c_str()) == INVALID_FILE_ATTRIBUTES) continue;
         Database db;
         db.Open(locale.language);
         db.Execute("BEGIN IMMEDIATE");
-        PruneCacheRows(db, endSession, days);
+        PruneCacheRows(db, endSession, static_cast<int>(settings.catalog));
+        db.Execute("COMMIT");
+    }
+    for (const auto storage : {Storage::Media, Storage::Directory}) {
+        Database db;
+        db.OpenSplit(storage);
+        db.Execute("BEGIN IMMEDIATE");
+        PruneSplitRows(db, storage, endSession, settings);
         db.Execute("COMMIT");
     }
 }
 
-void OptimizeCache(HANDLE stop) {
+void OptimizeCache(HANDLE stop, const std::function<void(const std::wstring&)>& report) {
     const auto folder = CacheFolder();
-    const int days = static_cast<int>(ReadCacheSettings().catalog);
-    for (const auto& locale : CatalogLocales()) {
-        if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) return;
-        if (GetFileAttributesW(CacheFile(folder, locale.language).c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-
-        Database db;
-        db.Open(locale.language);
+    const auto settings = ReadCacheSettings();
+    const auto optimize = [&](Database& db, const std::wstring& name, const std::function<void()>& clean) {
         Check(sqlite3_busy_timeout(db.db, 4000));
         sqlite3_progress_handler(db.db, 1000, [](void* context) -> int {
             return WaitForSingleObject(static_cast<HANDLE>(context), 0) == WAIT_OBJECT_0;
         }, stop);
-        db.Execute("BEGIN IMMEDIATE");
-        PruneCacheRows(db, false, days);
-        db.Execute("COMMIT");
-        const auto result = sqlite3_exec(db.db, "VACUUM", nullptr, nullptr, nullptr);
-        if (result != SQLITE_OK)
-            throw std::wstring(result == SQLITE_BUSY || result == SQLITE_LOCKED ?
-                Tr(L"База занята. Повторите оптимизацию позже.", L"The database is busy. Try optimizing it again later.") : Tr(L"Не удалось оптимизировать базу данных.", L"Could not optimize the database."));
+        if (clean) {
+            report(name + Tr(L" — очистка", L" — cleaning"));
+            db.Execute("BEGIN IMMEDIATE");
+            clean();
+            db.Execute("COMMIT");
+        }
+        if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) return;
+        report(name + Tr(L" — уплотнение", L" — compacting"));
+        VacuumCache(db);
+    };
+    for (const auto& locale : CatalogLocales()) {
+        if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) return;
+        if (GetFileAttributesW(CacheFile(folder, locale.language).c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        Database db;
+        db.Open(locale.language);
+        optimize(db, std::wstring(Tr(L"Каталог", L"Catalog")) + L" (" + locale.code + L")", [&] {
+            PruneCacheRows(db, false, static_cast<int>(settings.catalog));
+        });
+    }
+    for (const auto storage : {Storage::Media, Storage::Directory, Storage::Downloads}) {
+        if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) return;
+        Database db;
+        db.OpenSplit(storage);
+        const auto name = storage == Storage::Media ? Tr(L"Медиа", L"Media") :
+            storage == Storage::Directory ? Tr(L"Коллекции и пользователи", L"Collections and users") :
+                                            Tr(L"История загрузок", L"Download history");
+        if (storage == Storage::Downloads) optimize(db, name, {});
+        else optimize(db, name, [&] { PruneSplitRows(db, storage, false, settings); });
     }
 }
 
@@ -381,7 +511,8 @@ std::vector<HomeSection> ReadCachedHome(CatalogLanguage language) {
         const auto kind = static_cast<HomeSection::Kind>(sqlite3_column_int(sections.stmt, 1));
         const int category = sqlite3_column_int(sections.stmt, 2);
         HomeSection section = {kind, category, {}};
-        Statement apps(db, "SELECT a.* FROM home_apps h JOIN apps a ON a.id=h.app_id"
+        Statement apps(db, "SELECT a.*, p.name, p.user_id FROM home_apps h JOIN apps a ON a.id=h.app_id"
+                           " LEFT JOIN app_publishers p ON p.app_id=a.id"
                            " WHERE h.section=? ORDER BY h.position");
         apps.Bind(1, position);
         while (apps.Next()) section.apps.push_back(ReadAppRow(apps));
@@ -397,6 +528,7 @@ void SaveCachedHome(CatalogLanguage language, const std::vector<HomeSection>& se
     db.Execute("DELETE FROM home_apps; DELETE FROM home_sections;");
     Statement section(db, "INSERT INTO home_sections VALUES(?,?,?)");
     Statement appRow(db, "INSERT OR REPLACE INTO apps VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
+    Statement publisher(db, "INSERT OR REPLACE INTO app_publishers VALUES(?,?,?)");
     Statement member(db, "INSERT INTO home_apps VALUES(?,?,?)");
     for (size_t i = 0; i < sections.size(); ++i) {
         const auto& item = sections[i];
@@ -407,7 +539,7 @@ void SaveCachedHome(CatalogLanguage language, const std::vector<HomeSection>& se
         section.Write();
         int position = 0;
         for (const auto& app : item.apps) {
-            WriteAppRow(appRow, app);
+            WriteAppRow(appRow, publisher, app);
             member.Bind(1, static_cast<int>(i));
             member.Bind(2, position++);
             member.Bind(3, app.id);
@@ -499,10 +631,15 @@ CachedApps ReadCachedApps(CatalogLanguage language, int category) {
     CachedApps cached;
     cached.found = section.Next();
     if (!cached.found) return cached;
-    Statement rows(db, "SELECT a.* FROM section_apps s JOIN apps a ON a.id=s.app_id"
+    Statement rows(db, "SELECT a.*, p.name, p.user_id FROM section_apps s JOIN apps a ON a.id=s.app_id"
+                       " LEFT JOIN app_publishers p ON p.app_id=a.id"
                        " WHERE s.section_id=? ORDER BY s.position");
     rows.Bind(1, category);
-    while (rows.Next()) cached.items.push_back(ReadAppRow(rows));
+    while (rows.Next()) {
+        // Older lists still display immediately, then refresh once to fill publisher data.
+        cached.needsRefresh |= sqlite3_column_type(rows.stmt, 12) == SQLITE_NULL;
+        cached.items.push_back(ReadAppRow(rows));
+    }
     return cached;
 }
 
@@ -517,11 +654,12 @@ void SaveCachedApps(CatalogLanguage language, int category, const std::vector<Ap
     remove.Bind(1, category);
     remove.Write();
     Statement upsert(db, "INSERT OR REPLACE INTO apps VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
+    Statement publisher(db, "INSERT OR REPLACE INTO app_publishers VALUES(?,?,?)");
     Statement add(db, "INSERT INTO section_apps VALUES(?,?,?)");
     int position = 0;
     for (const auto& app : apps) {
         if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) return;
-        WriteAppRow(upsert, app);
+        WriteAppRow(upsert, publisher, app);
 
         add.Bind(1, category);
         add.Bind(2, position++);
@@ -535,15 +673,201 @@ void SaveCachedApps(CatalogLanguage language, int category, const std::vector<Ap
     }
 }
 
+namespace {
+
+using Json = nlohmann::json;
+
+void BindSnapshotKey(Statement& query, CacheKind kind, CatalogLanguage language, const std::wstring& scope) {
+    query.Bind(1, static_cast<int>(kind));
+    query.Bind(2, static_cast<int>(language));
+    query.Bind(3, scope);
+}
+
+template<class T, class Parse>
+CachedList<T> ReadSnapshot(const Database& db, CacheKind kind, CatalogLanguage language,
+                           const std::wstring& scope, int days, Parse parse) {
+    Statement query(db, "SELECT data FROM cache_snapshots WHERE kind=? AND language=? AND scope=?"
+                        " AND (?<=0 OR saved_at>unixepoch()-?*86400)");
+    BindSnapshotKey(query, kind, language, scope);
+    query.Bind(4, days);
+    query.Bind(5, days);
+    if (!query.Next()) return {};
+    const auto bytes = static_cast<const char*>(sqlite3_column_blob(query.stmt, 0));
+    const auto size = sqlite3_column_bytes(query.stmt, 0);
+    if (!bytes || size <= 0) return {};
+    const auto data = Json::parse(bytes, bytes + size);
+    if (!data.is_array()) return {};
+    CachedList<T> result;
+    result.items.reserve(data.size());
+    for (const auto& item : data) result.items.push_back(parse(item));
+    result.found = true;
+    return result;
+}
+
+template<class T, class Parse>
+CachedList<T> ReadSnapshot(CacheKind kind, CatalogLanguage language, const std::wstring& scope, Parse parse) {
+    try {
+        Database db;
+        if (kind == CacheKind::Distributions) db.Open();
+        else db.OpenSplit(Storage::Directory);
+        return ReadSnapshot<T>(db, kind, language, scope, CacheDays(ReadCacheSettings(), kind), parse);
+    } catch (const std::wstring&) {
+    } catch (const Json::exception&) {
+    }
+    return {};
+}
+
+template<class T, class Serialize>
+void WriteSnapshot(Statement& query, CacheKind kind, CatalogLanguage language, const std::wstring& scope,
+                   const std::vector<T>& items, Serialize serialize, HANDLE stop) {
+    auto data = Json::array();
+    for (const auto& item : items) {
+        if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) return;
+        data.push_back(serialize(item));
+    }
+    const auto bytes = data.dump();
+    if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) return;
+    BindSnapshotKey(query, kind, language, scope);
+    Check(sqlite3_bind_blob(query.stmt, 4, bytes.data(), static_cast<int>(bytes.size()), SQLITE_TRANSIENT));
+    query.Write();
+}
+
+template<class T, class Serialize>
+void SaveSnapshot(CacheKind kind, CatalogLanguage language, const std::wstring& scope,
+                  const std::vector<T>& items, Serialize serialize, HANDLE stop) {
+    try {
+        Database db;
+        if (kind == CacheKind::Distributions) db.Open();
+        else db.OpenSplit(Storage::Directory);
+        Statement query(db, "INSERT OR REPLACE INTO cache_snapshots VALUES(?,?,?,?,unixepoch())");
+        WriteSnapshot(query, kind, language, scope, items, serialize, stop);
+    } catch (const std::wstring&) {
+    } catch (const Json::exception&) {
+    }
+}
+
+std::wstring SnapshotText(const Json& item, const char* key) {
+    return FromUtf8(item.at(key).get<std::string>());
+}
+
+Json DistributionSnapshot(const Distribution& item) {
+    return {{"id", item.id}, {"version", ToUtf8(item.version)}, {"platforms", ToUtf8(item.platforms)},
+            {"published", ToUtf8(item.published)}, {"url", ToUtf8(item.url)}, {"notes", ToUtf8(item.notes)},
+            {"notesKnown", item.notesKnown}, {"type", static_cast<int>(item.type)}, {"path", ToUtf8(item.archivePath)}};
+}
+
+Distribution ParseDistributionSnapshot(const Json& item) {
+    return {item.at("id").get<int>(), SnapshotText(item, "version"), SnapshotText(item, "platforms"),
+            SnapshotText(item, "published"), SnapshotText(item, "url"), SnapshotText(item, "notes"),
+            item.at("notesKnown").get<bool>(), static_cast<DistributionType>(item.at("type").get<int>()),
+            SnapshotText(item, "path")};
+}
+
+Json CollectionSnapshot(const UserCollection& item) {
+    auto mosaic = Json::array();
+    for (const auto& icon : item.mosaic) mosaic.push_back(ToUtf8(icon));
+    return {{"title", ToUtf8(item.title)}, {"description", ToUtf8(item.description)}, {"created", ToUtf8(item.created)},
+            {"updated", ToUtf8(item.updated)}, {"count", item.appCount}, {"public", item.isPublic},
+            {"system", item.isSystem}, {"id", item.id}, {"owner", item.ownerId}, {"ownerName", ToUtf8(item.ownerName)},
+            {"mosaic", std::move(mosaic)}};
+}
+
+UserCollection ParseCollectionSnapshot(const Json& item) {
+    UserCollection collection{SnapshotText(item, "title"), SnapshotText(item, "description"), SnapshotText(item, "created"),
+                             SnapshotText(item, "updated"), item.at("count").get<int>(), item.at("public").get<bool>(),
+                             item.at("system").get<bool>(), item.at("id").get<int>(), item.at("owner").get<int>(),
+                             {}, SnapshotText(item, "ownerName")};
+    for (const auto& icon : item.at("mosaic")) collection.mosaic.push_back(FromUtf8(icon.get<std::string>()));
+    return collection;
+}
+
+std::wstring CollectionScope(int owner, bool own) {
+    return (own ? L"own:" : L"public:") + std::to_wstring(owner);
+}
+
+}
+
+CachedList<Distribution> ReadCachedDistributions(CatalogLanguage language, int app) {
+    return ReadSnapshot<Distribution>(CacheKind::Distributions, language, std::to_wstring(app), ParseDistributionSnapshot);
+}
+
+void SaveCachedDistributions(CatalogLanguage language, int app, const std::vector<Distribution>& items, HANDLE stop) {
+    SaveSnapshot(CacheKind::Distributions, language, std::to_wstring(app), items, DistributionSnapshot, stop);
+}
+
+void UpdateCachedDistributionNotes(CatalogLanguage language, int app, const std::vector<Distribution>& items, HANDLE stop) {
+    try {
+        Database db;
+        const int days = CacheDays(ReadCacheSettings(), CacheKind::Distributions);
+        db.Open();
+        db.Execute("BEGIN IMMEDIATE");
+        const auto scope = std::to_wstring(app);
+        auto cached = ReadSnapshot<Distribution>(db, CacheKind::Distributions, language, scope, days, ParseDistributionSnapshot);
+        bool changed = false;
+        for (auto& build : cached.items) {
+            if (build.notesKnown) continue;
+            const auto update = std::find_if(items.begin(), items.end(), [&](const Distribution& item) {
+                return item.notesKnown && item.id == build.id && item.version == build.version && item.published == build.published;
+            });
+            if (update == items.end()) continue;
+            build.notes = update->notes;
+            build.notesKnown = true;
+            changed = true;
+        }
+        if (changed) {
+            Statement query(db, "UPDATE cache_snapshots SET data=?4 WHERE kind=?1 AND language=?2 AND scope=?3");
+            WriteSnapshot(query, CacheKind::Distributions, language, scope, cached.items, DistributionSnapshot, stop);
+        }
+        db.Execute("COMMIT");
+    } catch (const std::wstring&) {
+    } catch (const Json::exception&) {
+    }
+}
+
+CachedList<UserCollection> ReadCachedCollections(CatalogLanguage language, int owner, bool own) {
+    return ReadSnapshot<UserCollection>(CacheKind::Collections, language, CollectionScope(owner, own), ParseCollectionSnapshot);
+}
+
+void SaveCachedCollections(CatalogLanguage language, int owner, bool own, const std::vector<UserCollection>& items, HANDLE stop) {
+    SaveSnapshot(CacheKind::Collections, language, CollectionScope(owner, own), items, CollectionSnapshot, stop);
+}
+
+void InvalidateCachedCollections() {
+    try {
+        Database db;
+        db.OpenSplit(Storage::Directory);
+        Statement query(db, "DELETE FROM cache_snapshots WHERE kind=?");
+        query.Bind(1, static_cast<int>(CacheKind::Collections));
+        query.Write();
+    } catch (const std::wstring&) {
+    }
+}
+
+CachedList<UserSearchResult> ReadCachedUsers(CatalogLanguage language, const std::wstring& query) {
+    return ReadSnapshot<UserSearchResult>(CacheKind::Users, language, query, [](const Json& item) {
+        return UserSearchResult{item.at("id").get<int>(), SnapshotText(item, "name"),
+                                SnapshotText(item, "avatar"), SnapshotText(item, "description")};
+    });
+}
+
+void SaveCachedUsers(CatalogLanguage language, const std::wstring& query, const std::vector<UserSearchResult>& items, HANDLE stop) {
+    SaveSnapshot(CacheKind::Users, language, query, items, [](const UserSearchResult& item) {
+        return Json{{"id", item.id}, {"name", ToUtf8(item.name)}, {"avatar", ToUtf8(item.avatar)},
+                    {"description", ToUtf8(item.description)}};
+    }, stop);
+}
+
 void ReadCachedAppIcons(HANDLE stop,
                         const std::function<bool(const std::wstring&, const std::string&)>& visit) {
     Database db;
-    db.Open();
-    Statement rows(db, "SELECT media.url, media.data FROM cache_media media"
-                       " JOIN cache_policy p ON p.kind=media.kind WHERE media.kind=1"
-                       " AND length(media.data) BETWEEN 1 AND ?"
-                       " AND (p.days<=0 OR media.saved_at>unixepoch()-p.days*86400)");
+    db.OpenSplit(Storage::Media);
+    Statement rows(db, "SELECT url, data FROM cache_media WHERE kind=1"
+                       " AND length(data) BETWEEN 1 AND ?"
+                       " AND (?<=0 OR saved_at>unixepoch()-?*86400)");
     rows.Bind(1, static_cast<int>(Store::IconLimit));
+    const int days = CacheDays(ReadCacheSettings(), CacheKind::Icons);
+    rows.Bind(2, days);
+    rows.Bind(3, days);
     while (WaitForSingleObject(stop, 0) != WAIT_OBJECT_0 && rows.Next()) {
         const auto data = static_cast<const char*>(sqlite3_column_blob(rows.stmt, 1));
         const int size = sqlite3_column_bytes(rows.stmt, 1);
@@ -554,11 +878,14 @@ void ReadCachedAppIcons(HANDLE stop,
 std::string ReadCachedImage(CacheKind kind, const std::wstring& url, DWORD limit) {
     try {
         Database db;
-        db.Open();
-        Statement row(db, "SELECT m.data FROM cache_media m JOIN cache_policy p ON p.kind=m.kind"
-                          " WHERE m.kind=? AND m.url=? AND (p.days<=0 OR m.saved_at>unixepoch()-p.days*86400)");
+        db.OpenSplit(Storage::Media);
+        Statement row(db, "SELECT data FROM cache_media WHERE kind=? AND url=?"
+                          " AND (?<=0 OR saved_at>unixepoch()-?*86400)");
         row.Bind(1, static_cast<int>(kind));
         row.Bind(2, url);
+        const int days = CacheDays(ReadCacheSettings(), kind);
+        row.Bind(3, days);
+        row.Bind(4, days);
         if (row.Next()) {
             const auto data = static_cast<const char*>(sqlite3_column_blob(row.stmt, 0));
             const int size = sqlite3_column_bytes(row.stmt, 0);
@@ -576,7 +903,7 @@ template<class WriteRows>
 void SaveImageRows(WriteRows writeRows) {
     try {
         Database db;
-        db.Open();
+        db.OpenSplit(Storage::Media);
         db.Execute("BEGIN IMMEDIATE");
         Statement row(db, "INSERT OR REPLACE INTO cache_media VALUES(?,?,?,unixepoch())");
         writeRows(row);

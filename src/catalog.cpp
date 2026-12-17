@@ -777,7 +777,8 @@ static UserCollection ReadCollection(const Json& item) {
     UserCollection collection{String(item, "title"), String(item, "description"),
                               String(item, "created_at"), String(item, "updated_at"),
                               item.value("items_count", 0), item.value("is_public", true), item.value("is_system", false),
-                              item.value("id", 0), owner != item.end() && owner->is_object() ? owner->value("id", 0) : 0, {}};
+                              item.value("id", 0), owner != item.end() && owner->is_object() ? owner->value("id", 0) : 0,
+                              {}, owner != item.end() && owner->is_object() ? String(*owner, "username") : L""};
     const auto icons = item.find("mosaic_icons");
     if (icons != item.end() && icons->is_array()) {
         for (const auto& icon : *icons) {
@@ -786,6 +787,42 @@ static UserCollection ReadCollection(const Json& item) {
         }
     }
     return collection;
+}
+
+std::vector<UserSearchResult> Store::SearchUsers(const std::wstring& query, const Transfer& transfer) const {
+    constexpr wchar_t hex[] = L"0123456789ABCDEF";
+    std::wstring parameter = query.empty() ? L"" : L"&q=";
+    for (const unsigned char byte : ToUtf8(query)) {
+        parameter += L'%';
+        parameter += hex[byte >> 4];
+        parameter += hex[byte & 15];
+    }
+    std::vector<UserSearchResult> users;
+    for (int offset = 0;;) {
+        auto page = ReadPage<UserSearchResult>(Json::parse(http_.Get(
+            ListUrl(L"users/", 100, offset) + parameter, JsonLimit, transfer)), [](const Json& item) {
+            return UserSearchResult{item.value("id", 0), String(item, "username"),
+                                    String(item, "avatar_url"), String(item, "description")};
+        });
+        for (auto& user : page.items) {
+            if (user.id > 0 && !user.name.empty()) users.push_back(std::move(user));
+        }
+        if (!page.hasNext || WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) return users;
+        offset += static_cast<int>(page.items.size());
+    }
+}
+
+std::vector<UserCollection> Store::PublicCollections(const Transfer& transfer) const {
+    std::vector<UserCollection> collections;
+    for (int offset = 0;;) {
+        auto page = ReadPage<UserCollection>(Json::parse(http_.Get(ListUrl(L"collections/", 100, offset),
+                                                                   JsonLimit, transfer)), ReadCollection);
+        for (auto& collection : page.items) {
+            if (collection.id > 0 && collection.isPublic) collections.push_back(std::move(collection));
+        }
+        if (!page.hasNext || WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) return collections;
+        offset += static_cast<int>(page.items.size());
+    }
 }
 
 JsonReply Store::AccountRequest(AccountMethod method, const std::wstring& url, AccountSession& session,
@@ -888,13 +925,16 @@ void Store::AddToCollection(int appId, int collectionId, AccountSession& session
                               L"Could not add the application to the collection. HTTP ")) + std::to_wstring(reply.status);
 }
 
+int Store::CollectionOwner(AccountSession& session, const Transfer& transfer) const {
+    if (!session) throw std::wstring(Tr(L"Войдите в аккаунт.", L"Sign in to your account."));
+    const auto owner = Json::parse(ReadCollectionJson(ApiBase() + L"me/", session, transfer)).at("id").get<int>();
+    if (owner <= 0) throw std::wstring(Tr(L"Не удалось определить владельца коллекций.",
+                                         L"Could not determine the collection owner."));
+    return owner;
+}
+
 std::vector<UserCollection> Store::Collections(int owner, AccountSession& session, const Transfer& transfer) const {
-    if (!owner) {
-        if (!session) throw std::wstring(Tr(L"Войдите в аккаунт.", L"Sign in to your account."));
-        owner = Json::parse(ReadCollectionJson(ApiBase() + L"me/", session, transfer)).at("id").get<int>();
-        if (owner <= 0) throw std::wstring(Tr(L"Не удалось определить владельца коллекций.",
-                                             L"Could not determine the collection owner."));
-    }
+    if (!owner) owner = CollectionOwner(session, transfer);
 
     std::vector<UserCollection> collections;
     const auto filter = L"&user_id=" + std::to_wstring(owner);
@@ -948,13 +988,14 @@ UserProfile Store::Profile(int id, const Transfer& transfer) const {
     return profile;
 }
 
-AppDetails Store::Details(int id, const Transfer& transfer) const {
+AppDetails Store::Details(int id, const Transfer& transfer, const std::vector<Distribution>* cached) const {
     const Json firstPage = {{"pk", id}, {"limit", 100}, {"offset", 0}};
-    const auto requests = Json::array({
+    auto requests = Json::array({
         {{"id", "details"}, {"operation", "v3_apps_retrieve"}, {"params", {{"pk", id}}}},
-        {{"id", "reviews"}, {"operation", "v3_apps_reviews_list"}, {"params", firstPage}},
-        {{"id", "builds"}, {"operation", "v3_apps_distributions_list"}, {"params", firstPage}}
+        {{"id", "reviews"}, {"operation", "v3_apps_reviews_list"}, {"params", firstPage}}
     });
+    if (!cached)
+        requests.push_back({{"id", "builds"}, {"operation", "v3_apps_distributions_list"}, {"params", firstPage}});
     const auto batch = Json::parse(http_.PostJson(ApiBase() + L"batch/",
                                       Json{{"requests", requests}}.dump(), JsonLimit, transfer));
     const auto path = AppPath(id);
@@ -988,11 +1029,15 @@ AppDetails Store::Details(int id, const Transfer& transfer) const {
             }
         }).empty();
     }
-    const auto buildsPath = path + L"distributions/";
-    result.buildsError = read([&] {
-        result.builds = ReadBuildPages(http_, buildsPath,
-            DetailBatchBody(batch, "builds", http_, ListUrl(buildsPath, 100, 0), transfer), transfer);
-    });
+    if (cached) {
+        result.builds = *cached;
+    } else {
+        const auto buildsPath = path + L"distributions/";
+        result.buildsError = read([&] {
+            result.builds = ReadBuildPages(http_, buildsPath,
+                DetailBatchBody(batch, "builds", http_, ListUrl(buildsPath, 100, 0), transfer), transfer);
+        });
+    }
     return result;
 }
 

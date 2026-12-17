@@ -27,8 +27,10 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace {
 
@@ -67,6 +69,47 @@ struct CatalogIconList {
     std::vector<bool> ready;
 
     ~CatalogIconList() { if (images) ImageList_Destroy(images); }
+};
+
+enum class SearchKind { Apps, Users, Collections };
+
+enum SearchField : DWORD {
+    SearchAppTitle = 1u << 0, SearchAppSlogan = 1u << 1, SearchAppDescription = 1u << 2,
+    SearchAppRequirements = 1u << 3, SearchAppPlatforms = 1u << 4, SearchAppAuthor = 1u << 5,
+    SearchAppPublisher = 1u << 6, SearchAppVersion = 1u << 7, SearchAppReviews = 1u << 8,
+    SearchCollectionTitle = 1u << 9, SearchCollectionDescription = 1u << 10, SearchCollectionOwner = 1u << 11,
+    SearchUserName = 1u << 12, SearchUserDescription = 1u << 13, SearchUserApps = 1u << 14
+};
+
+constexpr DWORD DefaultSearchFields = SearchAppTitle | SearchCollectionTitle | SearchUserName;
+
+struct SearchOption {
+    int control;
+    SearchField field;
+    const wchar_t* english;
+};
+
+constexpr SearchOption SearchOptions[] = {
+    {IDC_SEARCH_APP_TITLE, SearchAppTitle, L"Title"},
+    {IDC_SEARCH_APP_SLOGAN, SearchAppSlogan, L"Tagline"},
+    {IDC_SEARCH_APP_DESCRIPTION, SearchAppDescription, L"Description"},
+    {IDC_SEARCH_APP_REQUIREMENTS, SearchAppRequirements, L"Requirements"},
+    {IDC_SEARCH_APP_PLATFORMS, SearchAppPlatforms, L"Platforms"},
+    {IDC_SEARCH_APP_AUTHOR, SearchAppAuthor, L"Author"},
+    {IDC_SEARCH_APP_PUBLISHER, SearchAppPublisher, L"Publisher"},
+    {IDC_SEARCH_APP_VERSION, SearchAppVersion, L"Version"},
+    {IDC_SEARCH_APP_REVIEWS, SearchAppReviews, L"Loaded reviews"},
+    {IDC_SEARCH_COLLECTION_TITLE, SearchCollectionTitle, L"Title"},
+    {IDC_SEARCH_COLLECTION_DESCRIPTION, SearchCollectionDescription, L"Description"},
+    {IDC_SEARCH_COLLECTION_OWNER, SearchCollectionOwner, L"Author"},
+    {IDC_SEARCH_USER_NAME, SearchUserName, L"Username"},
+    {IDC_SEARCH_USER_DESCRIPTION, SearchUserDescription, L"Profile description"},
+    {IDC_SEARCH_USER_APPS, SearchUserApps, L"Published apps"}
+};
+
+struct UserSearchBatch {
+    std::shared_ptr<const std::vector<std::pair<int, std::wstring>>> publishedApps;
+    std::vector<UserSearchResult> matches;
 };
 
 enum class PaneGroup { None, Account, Categories, Details };
@@ -366,39 +409,6 @@ void PaintBitmap(HDC dc, HBITMAP image, const RECT& rect, bool tinted = false) {
     DeleteDC(memory);
 }
 
-bool PaintTintedListIcon(HDC dc, HIMAGELIST images, int index, int x, int y, int size) {
-    const auto icon = ImageList_GetIcon(images, index, ILD_TRANSPARENT);
-    if (!icon) return false;
-    BITMAPINFO info = {};
-    info.bmiHeader.biSize = sizeof(info.bmiHeader);
-    info.bmiHeader.biWidth = size;
-    info.bmiHeader.biHeight = -size;
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    void* pixels = nullptr;
-    const auto bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
-    const auto memory = CreateCompatibleDC(dc);
-    bool drawn = false;
-    if (bitmap && memory) {
-        const auto old = SelectObject(memory, bitmap);
-        if (old && old != HGDI_ERROR) {
-            memset(pixels, 0, size * size * 4);
-            drawn = DrawIconEx(memory, 0, 0, icon, size, size, 0, nullptr, DI_NORMAL) != FALSE;
-            SelectObject(memory, old);
-            GdiFlush();
-        }
-    }
-    if (drawn) {
-        const auto colors = static_cast<const DWORD*>(pixels);
-        drawn = std::any_of(colors, colors + size * size, [](DWORD color) { return (color >> 24) != 0; });
-        if (drawn) PaintBitmap(dc, bitmap, RECT{x, y, x + size, y + size}, true);
-    }
-    if (memory) DeleteDC(memory);
-    if (bitmap) DeleteObject(bitmap);
-    DestroyIcon(icon);
-    return drawn;
-}
-
 HBITMAP PictureBitmap(const std::string& bytes, int boxWidth, int boxHeight, double maxScale = 2048,
                      unsigned sourceLimit = 2048, bool pad = true, bool trimIcon = false) {
     if (bytes.empty() || boxWidth <= 0 || boxHeight <= 0) return nullptr;
@@ -517,6 +527,7 @@ public:
         if (imageList_) ImageList_Destroy(imageList_);
         if (bannerBitmap_) DeleteObject(bannerBitmap_);
         CloseUserProfile();
+        if (userSearchImages_) ImageList_Destroy(userSearchImages_);
         ClearDetailMedia();
         if (richEdit_) FreeLibrary(richEdit_);
         if (folderImages_) ImageList_Destroy(folderImages_);
@@ -614,11 +625,17 @@ public:
         if (message.message != WM_MOUSEWHEEL) return false;
         const POINT point = {GET_X_LPARAM(message.lParam), GET_Y_LPARAM(message.lParam)};
         const auto target = WindowFromPoint(point);
-        if (tiles_ && target == tiles_ && IsWindowVisible(tiles_) && catalogView_ == CatalogView::List) {
+        const bool overUserResults = userSearchList_ && target == userSearchList_ && IsWindowVisible(userSearchList_);
+        const bool overCatalog = tiles_ && target == tiles_ && IsWindowVisible(tiles_);
+        if ((overUserResults || overCatalog) && catalogView_ == CatalogView::List) {
             catalogListWheel_ += GET_WHEEL_DELTA_WPARAM(message.wParam);
             const int columns = catalogListWheel_ / WHEEL_DELTA;
             catalogListWheel_ %= WHEEL_DELTA;
-            if (columns) ListView_Scroll(tiles_, -columns * ListView_GetColumnWidth(tiles_, 0), 0);
+            if (columns) ListView_Scroll(target, -columns * ListView_GetColumnWidth(target, 0), 0);
+            return true;
+        }
+        if (overUserResults) {
+            SendMessageW(userSearchList_, message.message, message.wParam, message.lParam);
             return true;
         }
         if (selectedCollection_.id && target == tiles_ && IsWindowVisible(tiles_)) {
@@ -807,8 +824,10 @@ private:
         if ((control == self->treeViewport_ || control == self->accountViewport_) && message == WM_NOTIFY)
             return SendMessageW(self->pane_, message, wParam, lParam);
         if (control == self->tree_ || control == self->accountTree_) {
-            if (control == self->accountTree_ && message == WM_KEYDOWN && (wParam == VK_RETURN || wParam == VK_SPACE)) {
-                self->ActivateAccountItem(TreeView_GetSelection(control));
+            if (message == WM_KEYDOWN && (wParam == VK_RETURN || wParam == VK_SPACE)) {
+                const auto row = TreeView_GetSelection(control);
+                if (control == self->accountTree_) self->ActivateAccountItem(row);
+                else self->ActivateCategoryItem(row);
                 return 0;
             }
             if (message == WM_SETFOCUS || message == WM_KILLFOCUS)
@@ -888,12 +907,7 @@ private:
         const bool same = TreeView_GetSelection(tree) == row;
         TreeView_SelectItem(tree, row);
         if (tree == accountTree_) ActivateAccountItem(row);
-        else if (same && (home_ || downloadsVisible_)) {
-            TVITEMW item = {};
-            item.mask = TVIF_PARAM;
-            item.hItem = row;
-            if (TreeView_GetItem(tree, &item)) SelectCategory(static_cast<int>(item.lParam));
-        }
+        else if (same) ActivateCategoryItem(row);
     }
 
     PaneGroup HitPaneGroup(int x, int y) const {
@@ -1024,7 +1038,7 @@ private:
             if (item.hwndItem == searchLabel_) {
                 PaintPanelBackground(searchLabel_, item.hDC, item.rcItem);
                 SetBkMode(item.hDC, TRANSPARENT);
-                TextAt(item.hDC, font_, GetSysColor(COLOR_BTNTEXT), item.rcItem, Tr(L"Поиск", L"Search"));
+                TextAt(item.hDC, font_, GetSysColor(COLOR_BTNTEXT), item.rcItem, Tr(L"Адрес", L"Address"));
                 return TRUE;
             }
             return DefWindowProcW(window_, message, wParam, lParam);
@@ -1034,12 +1048,17 @@ private:
             SetBkColor(reinterpret_cast<HDC>(wParam), GetSysColor(COLOR_WINDOW));
             return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
         case WM_TIMER:
-            if (wParam == PollTimer) Poll();
+            if (wParam == PollTimer) {
+                Poll();
+                if (cacheOptimizeJob_) UpdateCacheOptimization();
+            }
             else if (wParam == CacheMaintenanceTimer) MaintainCache();
             return 0;
         case WM_NOTIFY: {
             const auto& header = *reinterpret_cast<const NMHDR*>(lParam);
             if (header.code == NM_CUSTOMDRAW) {
+                if (header.hwndFrom == searchToolbar_) return DrawSearchButton(*reinterpret_cast<const NMCUSTOMDRAW*>(lParam));
+                if (header.hwndFrom == userSearchList_) return DrawUserSearchTile(*reinterpret_cast<const NMCUSTOMDRAW*>(lParam));
                 if (header.hwndFrom == tiles_) return DrawTile(reinterpret_cast<const NMLVCUSTOMDRAW*>(lParam)->nmcd);
                 if (header.hwndFrom == downloads_) return DrawDownloadProgress(*reinterpret_cast<const NMLVCUSTOMDRAW*>(lParam));
             }
@@ -1166,7 +1185,7 @@ private:
 
         InitializeToolbar();
         LoadInstallArrow();
-        searchLabel_ = ControlWindow(L"STATIC", Tr(L"Поиск", L"Search"), WS_VISIBLE | SS_OWNERDRAW);
+        searchLabel_ = ControlWindow(L"STATIC", Tr(L"Адрес", L"Address"), WS_VISIBLE | SS_OWNERDRAW);
         searchEdit_ = ControlWindow(L"EDIT", L"", WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
                                     CatalogSearch, WS_EX_CLIENTEDGE);
         if (!searchLabel_ || !searchEdit_ || !InitializeSearchToolbar() ||
@@ -1208,11 +1227,30 @@ private:
         tiles_ = ControlWindow(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
                                LVS_SHAREIMAGELISTS | LVS_AUTOARRANGE | LVS_ALIGNTOP, Tiles);
         if (!tiles_) return false;
-        ListView_SetExtendedListViewStyle(tiles_, LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
+        ListView_SetExtendedListViewStyle(tiles_, LVS_EX_DOUBLEBUFFER);
+        SetCatalogListStyles(tiles_);
         AddColumn(tiles_, 0, Tr(L"Название", L"Name"), 190);
         AddColumn(tiles_, 1, Tr(L"Автор", L"Author"), 120);
         AddColumn(tiles_, 2, Tr(L"Описание", L"Description"), 200);
         ListView_SetView(tiles_, LV_VIEW_TILE);
+
+        userSearchList_ = ControlWindow(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_ICON |
+                                       LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS |
+                                       LVS_AUTOARRANGE | LVS_ALIGNTOP);
+        userSearchMessage_ = ControlWindow(L"STATIC", L"", SS_NOPREFIX);
+        if (!userSearchList_ || !userSearchMessage_) return false;
+        ListView_SetExtendedListViewStyle(userSearchList_, LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
+        AddColumn(userSearchList_, 0, Tr(L"Имя", L"Name"), 190);
+        AddColumn(userSearchList_, 1, Tr(L"Описание", L"Description"), 200);
+        ListView_SetIconSpacing(userSearchList_, Px(96), Px(88));
+        userSearchImages_ = ImageList_Create(Px(48), Px(48), ILC_COLOR32 | ILC_MASK, 1, 16);
+        if (userSearchImages_) {
+            ListView_SetImageList(userSearchList_, userSearchImages_, LVSIL_NORMAL);
+            if (const auto fallback = ShellIcon(L"user.contact", FILE_ATTRIBUTE_NORMAL, false)) {
+                userSearchFallback_ = ImageList_AddIcon(userSearchImages_, fallback);
+                DestroyIcon(fallback);
+            }
+        }
 
         detailPanel_ = ControlWindow(L"LunaCatalogHome", Tr(L"Приложение", L"Application"), WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
                                      0, WS_EX_CONTROLPARENT);
@@ -1340,6 +1378,8 @@ private:
         RefreshDownloadTheme();
         downloadFolderPath_ = ReadDownloadFolder();
         distributionAction_ = ReadDistributionAction();
+        DWORD savedSearchFields = 0;
+        if (ReadDwordSetting(L"SearchFields", savedSearchFields)) searchFields_ = savedSearchFields;
         DWORD removeInstaller = 0;
         deleteInstaller_ = ReadDwordSetting(L"DeleteInstaller", removeInstaller) && removeInstaller == 1;
         try {
@@ -1386,7 +1426,11 @@ private:
         RECT client = {}, dirty = {};
         GetClientRect(control, &client);
         if (!IntersectRect(&dirty, &client, &update)) return;
-        if (ShowingCollectionOverview()) {
+        if (ShowingEntitySearch()) {
+            DrawPageHeading(dc, client, entitySearch_ == SearchKind::Users ?
+                            Tr(L"Найденные пользователи", L"User search results") :
+                            Tr(L"Найденные коллекции", L"Collection search results"));
+        } else if (ShowingCollectionOverview()) {
             DrawPageHeading(dc, client, collectionsOwner_ ? Tr(L"Коллекции пользователя", L"User collections") :
                                                              Tr(L"Мои коллекции", L"My collections"));
         } else if (home_) {
@@ -1966,13 +2010,39 @@ private:
             IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION));
         if (!bitmap) return nullptr;
 
-        auto images = ImageList_Create(SearchArrowSize, SearchArrowSize, ILC_COLOR32, 1, 0);
-        if (images && ImageList_Add(images, bitmap, nullptr) < 0) {
+        auto images = ImageList_Create(SearchArrowSize, SearchArrowSize, ILC_COLOR32 | ILC_MASK, 2, 0);
+        DIBSECTION image = {};
+        bool ready = images && GetObjectW(bitmap, sizeof(image), &image) == sizeof(image) &&
+                     image.dsBm.bmBits && ImageList_Add(images, bitmap, nullptr) == 0;
+        if (ready) {
+            // Reserve the toolbar's icon slot with a transparent image.
+            ZeroMemory(image.dsBm.bmBits, image.dsBm.bmWidthBytes * image.dsBm.bmHeight);
+            BYTE maskBits[SearchArrowSize * ((SearchArrowSize + 15) / 16) * 2];
+            memset(maskBits, 0xff, sizeof(maskBits));
+            const auto mask = CreateBitmap(SearchArrowSize, SearchArrowSize, 1, 1, maskBits);
+            ready = mask && ImageList_Add(images, bitmap, mask) == 1;
+            if (mask) DeleteObject(mask);
+        }
+        DeleteObject(bitmap);
+        if (images && !ready) {
             ImageList_Destroy(images);
             images = nullptr;
         }
-        DeleteObject(bitmap);
         return images;
+    }
+
+    LRESULT DrawSearchButton(const NMCUSTOMDRAW& draw) const {
+        if (!searchImages_) return CDRF_DODEFAULT;
+        if (draw.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYPOSTPAINT;
+        RECT button = {};
+        if (draw.dwDrawStage == CDDS_POSTPAINT &&
+            SendMessageW(searchToolbar_, TB_GETRECT, RunCatalogSearch, reinterpret_cast<LPARAM>(&button))) {
+            const bool hot = SendMessageW(searchToolbar_, TB_GETHOTITEM, 0, 0) == 0;
+            const auto images = hot && hotSearchImages_ ? hotSearchImages_ : searchImages_;
+            ImageList_Draw(images, 0, draw.hdc, button.left + Px(6),
+                           button.top + (button.bottom - button.top - SearchArrowSize) / 2, ILD_TRANSPARENT);
+        }
+        return CDRF_DODEFAULT;
     }
 
     bool InitializeSearchToolbar() {
@@ -1984,14 +2054,14 @@ private:
         searchImages_ = LoadSearchArrow(IDB_SEARCH_ARROW);
         if (searchImages_) hotSearchImages_ = LoadSearchArrow(IDB_SEARCH_ARROW_HOT);
         SendMessageW(searchToolbar_, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
-        SendMessageW(searchToolbar_, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_MIXEDBUTTONS);
+        SendMessageW(searchToolbar_, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_MIXEDBUTTONS | TBSTYLE_EX_DRAWDDARROWS);
         SendMessageW(searchToolbar_, TB_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(searchImages_));
         if (hotSearchImages_)
             SendMessageW(searchToolbar_, TB_SETHOTIMAGELIST, 0, reinterpret_cast<LPARAM>(hotSearchImages_));
         SendMessageW(searchToolbar_, TB_SETBITMAPSIZE, 0, MAKELPARAM(SearchArrowSize, SearchArrowSize));
-        SendMessageW(searchToolbar_, TB_SETPADDING, 0, MAKELPARAM(Px(4), Px(2)));
-        SendMessageW(searchToolbar_, TB_SETBUTTONSIZE, 0, MAKELPARAM(SearchButtonWidth(), SearchFieldHeight()));
-        const TBBUTTON button = {searchImages_ ? 0 : I_IMAGENONE, RunCatalogSearch, TBSTATE_ENABLED, BTNS_BUTTON | BTNS_SHOWTEXT,
+        SendMessageW(searchToolbar_, TB_SETPADDING, 0, MAKELPARAM(Px(4), 0));
+        SendMessageW(searchToolbar_, TB_SETBUTTONSIZE, 0, MAKELPARAM(SearchButtonWidth(), SearchButtonHeight()));
+        const TBBUTTON button = {searchImages_ ? 1 : I_IMAGENONE, RunCatalogSearch, TBSTATE_ENABLED, BTNS_DROPDOWN | BTNS_SHOWTEXT,
                                  {}, 0, reinterpret_cast<INT_PTR>(Tr(L"Найти", L"Find"))};
         if (!SendMessageW(searchToolbar_, TB_ADDBUTTONSW, 1, reinterpret_cast<LPARAM>(&button))) return false;
         TBBUTTONINFOW info = {};
@@ -2146,11 +2216,13 @@ private:
 
     int SidebarRight() const { return sidebarVisible_ ? Px(212) : 0; }
     int ContentLeft() const { return SidebarRight() + Px(17); }
-    int ContentTop() const { return ToolbarHeight() + SearchFieldHeight() + 4; }
+    int ContentTop() const { return ToolbarHeight() + SearchPanelHeight(); }
     int ToolbarHeight() const { return Px(42); }
     static constexpr int SearchArrowSize = 20;
-    int SearchFieldHeight() const { return (std::max)(Px(20), SearchArrowSize + Px(2)); }
-    int SearchButtonWidth() const { return Px(70); }
+    int SearchPanelHeight() const { return Px(28); }
+    int SearchFieldHeight() const { return Px(22); }
+    int SearchButtonHeight() const { return Px(24); }
+    int SearchButtonWidth() const { return Px(78); }
     int TileIconSize() const { return Px(48); }
     bool StoreCardsView() const { return catalogView_ == CatalogView::Cards; }
     static bool IsDetailsView(CatalogView view) {
@@ -2174,8 +2246,9 @@ private:
         return collectionsVisible_ && !notificationsVisible_ && !selectedCollection_.id && !downloadsVisible_;
     }
 
+    bool ShowingEntitySearch() const { return entitySearch_ != SearchKind::Apps && !downloadsVisible_; }
     bool ShowingDetails() const { return detail_ && !downloadsVisible_; }
-    bool ShowingApplication() const { return ShowingDetails() && !profileId_ && !collectionsVisible_ && !notificationsVisible_; }
+    bool ShowingApplication() const { return ShowingDetails() && !ShowingEntitySearch() && !profileId_ && !collectionsVisible_ && !notificationsVisible_; }
 
     bool ShowingProfile() const {
         return ShowingDetails() && profileId_ && !collectionsVisible_ && !notificationsVisible_;
@@ -2294,10 +2367,39 @@ private:
 
     void UpdatePaneLayout() {
         if (!sidebarVisible_ || !pane_) return;
-        const auto active = ActiveCategory();
-        auto title = detail_ ? app_.title : active ? active->name : Tr(L"Все приложения", L"All applications");
-        auto description = detail_ ? AppCaption() : active ? active->description :
-            std::to_wstring(apps_.count) + Tr(L" приложений", L" applications");
+        std::wstring title, description;
+        if (downloadsVisible_) {
+            title = Tr(L"Загрузки", L"Downloads");
+        } else if (ShowingEntitySearch()) {
+            title = entityQuery_;
+        } else if (notificationsVisible_) {
+            title = Tr(L"Уведомления", L"Notifications");
+        } else if (collectionsVisible_) {
+            title = selectedCollection_.title.empty() ? Tr(L"Коллекции", L"Collections") : selectedCollection_.title;
+            if (selectedCollection_.id > 0) {
+                description = Tr(L"ID коллекции: ", L"Collection ID: ") + std::to_wstring(selectedCollection_.id);
+                if (selectedCollection_.ownerId > 0)
+                    description += Tr(L"\nID владельца: ", L"\nOwner ID: ") + std::to_wstring(selectedCollection_.ownerId);
+            }
+        } else if (ShowingProfile()) {
+            title = profile_.name.empty() ? Tr(L"Профиль", L"Profile") : profile_.name;
+            description = Tr(L"ID профиля: ", L"Profile ID: ") + std::to_wstring(profileId_);
+        } else if (ShowingApplication()) {
+            title = app_.title;
+            description = Tr(L"ID приложения: ", L"Application ID: ") + std::to_wstring(app_.id);
+            if (!app_.version.empty()) description += Tr(L"\nВерсия: ", L"\nVersion: ") + app_.version;
+            if (!app_.platforms.empty()) description += Tr(L"\nПлатформы: ", L"\nPlatforms: ") + app_.platforms;
+        } else if (home_) {
+            title = Tr(L"Домой", L"Home");
+        } else if (const auto category = ActiveCategory()) {
+            title = category->name;
+            description = Tr(L"ID категории: ", L"Category ID: ") + std::to_wstring(category->id);
+        } else {
+            title = searchQuery_.empty() ? Tr(L"Все приложения", L"All applications") :
+                                          Tr(L"Результаты поиска", L"Search results");
+            if (loadedCategory_ == categoryId_)
+                description = Tr(L"Приложений: ", L"Applications: ") + std::to_wstring(apps_.count);
+        }
         const bool changedText = detailTitle_ != title || detailDescription_ != description;
         detailTitle_ = std::move(title);
         detailDescription_ = std::move(description);
@@ -2470,11 +2572,15 @@ private:
 
         if (!liveResize || widthChanged) {
             LayoutToolbar(rect.right);
-            const int searchTop = ToolbarHeight() + 2;
+            const int searchTop = ToolbarHeight() + (SearchPanelHeight() - SearchFieldHeight()) / 2;
             const int buttonLeft = right - Px(6) - SearchButtonWidth();
-            Arrange(searchLabel_, Px(8), searchTop, Px(38), SearchFieldHeight());
-            Arrange(searchEdit_, Px(48), searchTop, buttonLeft - Px(52), SearchFieldHeight());
-            Arrange(searchToolbar_, buttonLeft, searchTop, SearchButtonWidth(), SearchFieldHeight());
+            Arrange(searchLabel_, Px(8), searchTop, Px(44), SearchFieldHeight());
+            Arrange(searchEdit_, Px(54), searchTop, buttonLeft - Px(58), SearchFieldHeight());
+            RECT searchButton = {0, 0, SearchButtonWidth(), SearchButtonHeight()};
+            SendMessageW(searchToolbar_, TB_GETRECT, RunCatalogSearch, reinterpret_cast<LPARAM>(&searchButton));
+            const int buttonHeight = searchButton.bottom - searchButton.top;
+            const int buttonTop = ToolbarHeight() + (SearchPanelHeight() - buttonHeight) / 2 - searchButton.top;
+            Arrange(searchToolbar_, buttonLeft, buttonTop, SearchButtonWidth(), searchButton.bottom);
         }
         if (!liveResize || widthChanged) UpdateMenuBackground();
         ToolState(TB_HIDEBUTTON, CancelDownload, downloadJob_ == nullptr);
@@ -2482,13 +2588,15 @@ private:
         if (!liveResize || heightChanged) UpdatePaneLayout();
 
         const bool showHome = home_ && !detail_ && !downloadsVisible_;
-        const bool showDetails = detail_ && !downloadsVisible_;
+        const bool showUsers = ShowingEntitySearch() && entitySearch_ == SearchKind::Users;
+        const bool showDetails = detail_ && !downloadsVisible_ && !showUsers;
         const bool showCatalog = !home_ && !detail_ && !downloadsVisible_;
         const bool showOverlay = !overlay_.empty() && showCatalog &&
                                  (apps_.items.empty() || tileIconWarmupJob_);
         const bool collectionOverview = ShowingCollectionOverview();
-        const bool showHeading = showHome || collectionOverview || (showCatalog && StoreCardsView());
-        const int headingBottom = showHome || collectionOverview ? top + Px(44) : CategoryHeader(right).bottom;
+        const bool fullHeading = showHome || collectionOverview || ShowingEntitySearch();
+        const bool showHeading = fullHeading || (showCatalog && StoreCardsView());
+        const int headingBottom = fullHeading ? top + Px(44) : CategoryHeader(right).bottom;
         Arrange(pageHeading_, SidebarRight(), top, right - SidebarRight(), headingBottom - top, showHeading);
         if (showHeading && !liveResize) InvalidateRect(pageHeading_, nullptr, FALSE);
         const bool showCollectionApps = showDetails && !notificationsVisible_ && selectedCollection_.id && !collectionApps_.empty();
@@ -2496,7 +2604,10 @@ private:
         const int detailHeight = showCollectionApps ?
             (std::min)(CollectionHeaderHeight(detailWidth - GetSystemMetrics(SM_CXVSCROLL) - 2 * DetailPadding()),
                        (std::max)(Px(75), (bottom - top) / 2)) : bottom - top;
-        const int detailTop = collectionOverview ? headingBottom : top;
+        const int detailTop = collectionOverview || ShowingEntitySearch() ? headingBottom : top;
+        Arrange(userSearchList_, SidebarRight(), detailTop, detailWidth, bottom - detailTop,
+                showUsers && !userSearchResults_.empty());
+        if (showUsers) FitUserSearchView();
         Arrange(detailPanel_, SidebarRight(), detailTop, detailWidth, detailHeight - (detailTop - top), showDetails);
         if (showDetails) LayoutDetailPage();
         else if (distributionWindow_ && distributionForDetail_) DestroyWindow(distributionWindow_);
@@ -2515,7 +2626,12 @@ private:
             StoreCardsView() ? CategoryHeader(right).bottom : top;
         Arrange(tiles_, tilesX, tilesTop, right - tilesX,
                 bottom - tilesTop, showCollectionApps || (showCatalog && !showOverlay));
-        if (showCatalog || showCollectionApps) FitTiles();
+        if (showCatalog || showCollectionApps) {
+            UpdateCatalogDescriptionColumn();
+            FitTiles();
+        }
+        const bool showUserMessage = showUsers && userSearchResults_.empty();
+        Arrange(userSearchMessage_, x + Px(5), detailTop + Px(12), width - Px(12), Px(52), showUserMessage);
         Arrange(placeholder_, x + Px(5), tilesTop + Px(12), width - Px(12), Px(52), showOverlay);
         if (!liveResize) InvalidateRect(window_, nullptr, FALSE);
     }
@@ -2960,11 +3076,7 @@ private:
                 const RECT content = BodyContent(fullDetails);
                 const RECT title = {content.left, content.top, content.right, content.top + detailTitleHeight_};
                 const RECT text = {title.left, title.bottom + detailTextGap_, title.right, content.bottom};
-                COLORREF color = GetSysColor(COLOR_WINDOWTEXT);
-                COLORREF themedColor;
-                if (sidebarTheme_ && SUCCEEDED(GetThemeColor(sidebarTheme_, EBP_NORMALGROUPBACKGROUND,
-                                                            0, TMT_TEXTCOLOR, &themedColor)))
-                    color = themedColor;
+                const auto color = highContrast_ ? GetSysColor(COLOR_WINDOWTEXT) : RGB(0, 0, 0);
                 TextAt(layer, bold_, color, title, detailTitle_, PaneTextFlags);
                 TextAt(layer, font_, color, text, detailDescription_, PaneTextFlags);
                 RestoreDC(layer, saved);
@@ -3222,29 +3334,17 @@ private:
         return RECT{card.left + Px(8), bottom - (Px(24) - Px(5)), card.left + Px(79), bottom};
     }
 
-    bool TileRect(int index, RECT& card) const {
-        if (!ListView_GetItemRect(tiles_, index, &card, LVIR_BOUNDS)) return false;
+    bool TileRect(HWND list, int index, int height, RECT& card) const {
+        if (!ListView_GetItemRect(list, index, &card, LVIR_BOUNDS)) return false;
         card.right = card.left + TileWidth();
-        card.bottom = card.top + tileHeight_;
+        card.bottom = card.top + height;
         InflateRect(&card, -Px(4), -Px(4));
         if (StoreCardsView()) OffsetRect(&card, 0, -Px(4));
         return true;
     }
 
-    void DrawExplorerTile(HDC dc, int index, const RECT& card, bool selected) const {
-        FillRect(dc, &card, GetSysColorBrush(COLOR_WINDOW));
-        LVITEMW item = {};
-        item.mask = LVIF_IMAGE;
-        item.iItem = index;
-        if (imageList_ && ListView_GetItem(tiles_, &item)) {
-            const int y = card.top + Px(3);
-            if (!selected || !PaintTintedListIcon(dc, imageList_, item.iImage, card.left, y, TileIconSize()))
-                ImageList_Draw(imageList_, item.iImage, dc, card.left, y, ILD_TRANSPARENT);
-        }
-
-        const int x = card.left + TileIconSize() + Px(4);
-        const int right = card.right - Px(3);
-        DrawExplorerTileText(dc, TileApps()[index], x, card.top + Px(5), right, selected);
+    bool TileRect(int index, RECT& card) const {
+        return TileRect(tiles_, index, tileHeight_, card);
     }
 
     void DrawExplorerTileText(HDC dc, const App& app, int x, int top, int right, bool selected) const {
@@ -3296,12 +3396,12 @@ private:
         DrawRemoveMark(dc, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top);
     }
 
-    LRESULT DrawTile(const NMCUSTOMDRAW& draw) const {
-        const bool tile = ListView_GetView(tiles_) == LV_VIEW_TILE;
+    LRESULT DrawTile(const NMCUSTOMDRAW& draw) {
+        const bool cards = StoreCardsView() && ListView_GetView(tiles_) == LV_VIEW_TILE;
         const bool editing = collectionEditing_ && CanEditCollection();
-        if (!tile && !editing) return CDRF_DODEFAULT;
+        if (!cards && !editing) return CDRF_DODEFAULT;
         if (draw.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
-        if (!tile) {
+        if (!cards) {
             if (draw.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYPOSTPAINT;
             if (draw.dwDrawStage == CDDS_ITEMPOSTPAINT) DrawCollectionRemove(draw.hdc, static_cast<int>(draw.dwItemSpec));
             return CDRF_DODEFAULT;
@@ -3309,32 +3409,30 @@ private:
         if (draw.dwDrawStage != CDDS_ITEMPREPAINT || draw.dwItemSpec >= TileApps().size())
             return CDRF_DODEFAULT;
         const auto index = static_cast<int>(draw.dwItemSpec);
-        RECT card;
+        RECT card = {};
         if (!TileRect(index, card)) return CDRF_DODEFAULT;
-        const int saved = SaveDC(draw.hdc);
-        if (!saved) return CDRF_DODEFAULT;
-        IntersectClipRect(draw.hdc, card.left, card.top, card.right, card.bottom);
-        SetBkMode(draw.hdc, TRANSPARENT);
+        const auto dc = catalogCardBuffer_.Begin(draw.hdc, card);
+        const int saved = SaveDC(dc);
+        if (!saved) {
+            if (dc != draw.hdc) catalogCardBuffer_.Finish();
+            return CDRF_DODEFAULT;
+        }
+        IntersectClipRect(dc, card.left, card.top, card.right, card.bottom);
+        SetBkMode(dc, TRANSPARENT);
 
         const bool selected = (ListView_GetItemState(tiles_, index, LVIS_SELECTED) & LVIS_SELECTED) != 0;
-        if (!StoreCardsView()) {
-            DrawExplorerTile(draw.hdc, index, card, selected);
-            DrawCollectionRemove(draw.hdc, index);
-            RestoreDC(draw.hdc, saved);
-            return CDRF_SKIPDEFAULT;
-        }
         LVITEMW item = {};
         item.mask = LVIF_IMAGE;
         item.iItem = index;
         const int icon = ListView_GetItem(tiles_, &item) ? item.iImage : -1;
-        DrawStoreCard(draw.hdc, card, TileApps()[index], selected, nullptr, icon);
-        DrawCollectionRemove(draw.hdc, index);
-        RestoreDC(draw.hdc, saved);
+        DrawStoreCard(dc, card, TileApps()[index], selected, nullptr, icon);
+        DrawCollectionRemove(dc, index);
+        RestoreDC(dc, saved);
+        catalogCardBuffer_.End(draw.hdc, dc, card);
         return CDRF_SKIPDEFAULT;
     }
 
-    void DrawStoreCard(HDC dc, const RECT& card, const App& app, bool selected,
-                       HBITMAP image, int imageIndex) const {
+    void DrawStoreCardBackground(HDC dc, const RECT& card, bool selected) const {
         const auto highContrast = highContrast_;
         const auto surface = GetSysColor(COLOR_WINDOW);
         const auto gradientEnd = MixColor(surface, catalogAccent_, 9);
@@ -3349,6 +3447,62 @@ private:
                 DeleteObject(border);
             }
         }
+    }
+
+    void DrawStoreCardAction(HDC dc, const RECT& action) const {
+        if (highContrast_) FillRect(dc, &action, GetSysColorBrush(COLOR_HIGHLIGHT));
+        else DrawCatalogBanner(dc, action);
+        TextAt(dc, font_, highContrast_ ? GetSysColor(COLOR_HIGHLIGHTTEXT) : CatalogBannerText(),
+               action, Tr(L"Открыть", L"Open"), DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+    }
+
+    LRESULT DrawUserSearchTile(const NMCUSTOMDRAW& draw) {
+        if (!StoreCardsView() || ListView_GetView(userSearchList_) != LV_VIEW_TILE) return CDRF_DODEFAULT;
+        if (draw.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+        if (draw.dwDrawStage != CDDS_ITEMPREPAINT || draw.dwItemSpec >= userSearchResults_.size())
+            return CDRF_DODEFAULT;
+        const int row = static_cast<int>(draw.dwItemSpec);
+        RECT tile = {};
+        if (!TileRect(userSearchList_, row, TilePitchHeight(), tile)) return CDRF_DODEFAULT;
+        const auto dc = catalogCardBuffer_.Begin(draw.hdc, tile);
+        const int saved = SaveDC(dc);
+        if (!saved) {
+            if (dc != draw.hdc) catalogCardBuffer_.Finish();
+            return CDRF_DODEFAULT;
+        }
+        IntersectClipRect(dc, tile.left, tile.top, tile.right, tile.bottom);
+        SetBkMode(dc, TRANSPARENT);
+
+        const bool selected = (ListView_GetItemState(userSearchList_, row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
+        DrawStoreCardBackground(dc, tile, selected);
+
+        LVITEMW item = {};
+        item.mask = LVIF_IMAGE;
+        item.iItem = row;
+        if (userSearchImages_ && ListView_GetItem(userSearchList_, &item))
+            ImageList_Draw(userSearchImages_, item.iImage, dc, tile.left + Px(8),
+                           tile.top + Px(7), ILD_TRANSPARENT);
+
+        const auto& user = userSearchResults_[row];
+        const int x = tile.left + TileIconSize() + Px(16);
+        const int right = tile.right - Px(7);
+        const auto color = GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT);
+        TextAt(dc, bold_, selected ? color : CatalogTitleColor(),
+               RECT{x, tile.top + Px(5), right, tile.top + Px(23)}, user.name);
+        TextAt(dc, font_, color, RECT{x, tile.top + Px(24), right, tile.bottom - Px(27)},
+               user.description, DT_WORDBREAK | DT_END_ELLIPSIS | DT_EDITCONTROL | DT_NOPREFIX);
+        DrawStoreCardAction(dc, TileAction(tile));
+        RestoreDC(dc, saved);
+        catalogCardBuffer_.End(draw.hdc, dc, tile);
+        return CDRF_SKIPDEFAULT;
+    }
+
+    void DrawStoreCard(HDC dc, const RECT& card, const App& app, bool selected,
+                       HBITMAP image, int imageIndex) const {
+        DrawStoreCardBackground(dc, card, selected);
+        const auto highContrast = highContrast_;
+        const auto surface = GetSysColor(COLOR_WINDOW);
+        const auto gradientEnd = MixColor(surface, catalogAccent_, 9);
 
         const int iconX = card.left + Px(8), iconY = card.top + Px(7);
         const int size = TileIconSize();
@@ -3377,26 +3531,13 @@ private:
             TextAt(dc, font_, summaryColor, summaryRect, app.platforms, summaryFlags);
 
         const auto action = TileAction(card);
-        if (highContrast) FillRect(dc, &action, GetSysColorBrush(COLOR_HIGHLIGHT));
-        else DrawCatalogBanner(dc, action);
-        TextAt(dc, font_, highContrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : CatalogBannerText(),
-               action, Tr(L"Открыть", L"Open"), DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        DrawStoreCardAction(dc, action);
         const auto badge = app.demo ? Tr(L"Демо", L"Demo") : app.price == 0 ? Tr(L"Бесплатно", L"Free") : app.price > 0 ? Tr(L"Платное", L"Paid") : L"";
         TextAt(dc, bold_, selected ? GetSysColor(COLOR_HIGHLIGHTTEXT) :
                highContrast ? GetSysColor(COLOR_WINDOWTEXT) :
                app.demo ? RGB(147, 69, 16) : RGB(43, 107, 65),
                RECT{action.right + Px(4), card.bottom - Px(24), right, card.bottom - Px(5)}, badge,
                DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-    }
-
-    std::wstring AppCaption() const {
-        std::wstring result = app_.author;
-        for (const auto& part : {app_.version.empty() ? L"" : Tr(L"Версия ", L"Version ") + app_.version, app_.platforms}) {
-            if (part.empty()) continue;
-            if (!result.empty()) result += L"   •   ";
-            result += part;
-        }
-        return result;
     }
 
     template<class Result, class Work, class Finish>
@@ -3474,6 +3615,7 @@ private:
         bool downloads = false;
         int category = 0;
         std::wstring search;
+        SearchKind searchKind = SearchKind::Apps;
         App app;
         int profile = 0;
         std::wstring profileName;
@@ -3485,6 +3627,7 @@ private:
 
         bool SameContent(const NavigationPage& other) const {
             return home == other.home && category == other.category && search == other.search &&
+                   searchKind == other.searchKind &&
                    app.id == other.app.id && profile == other.profile && collections == other.collections &&
                    collectionsOwner == other.collectionsOwner && collection.id == other.collection.id &&
                    notifications == other.notifications;
@@ -3500,6 +3643,11 @@ private:
         NavigationPage page;
         page.home = home_;
         page.downloads = downloadsVisible_;
+        if (entitySearch_ != SearchKind::Apps) {
+            page.searchKind = entitySearch_;
+            page.search = entityQuery_;
+            return page;
+        }
         page.category = home_ ? 0 : categoryId_;
         if (!home_) page.search = searchQuery_;
         page.profile = profileId_;
@@ -3553,12 +3701,19 @@ private:
         UpdateDownloadButtons();
         Layout();
         UpdateCommands();
-        SetFocus(visible ? downloads_ : ShowingDetails() ? detailPanel_ : home_ ? homePanel_ : tiles_);
+        SetFocus(visible ? downloads_ : ShowingEntitySearch() && entitySearch_ == SearchKind::Users ?
+                 (userSearchResults_.empty() ? searchEdit_ : userSearchList_) :
+                 ShowingDetails() ? detailPanel_ : home_ ? homePanel_ : tiles_);
         if (visible) LoadNextDownloadIcon();
     }
 
     void RestoreNavigationPage(const NavigationPage& page) {
         if (!page.SameContent(CurrentNavigationPage())) {
+            if (page.searchKind != SearchKind::Apps) {
+                ShowEntitySearch(page.searchKind, page.search);
+                SetDownloadsVisible(page.downloads);
+                return;
+            }
             if (page.home) {
                 ShowHome();
             } else {
@@ -3568,7 +3723,7 @@ private:
                 fillingTree_ = true;
                 TreeView_SelectItem(tree_, row < categoryRows_.size() ? categoryRows_[row] : TreeView_GetRoot(tree_));
                 fillingTree_ = false;
-                const bool searchChanged = searchQuery_ != page.search;
+                const bool searchChanged = searchQuery_ != page.search || entitySearch_ != SearchKind::Apps;
                 searchQuery_ = page.search;
                 SetWindowTextW(searchEdit_, searchQuery_.c_str());
                 SelectCategory(page.category);
@@ -3618,8 +3773,13 @@ private:
         }
         if (page.profile) return page.profileName.empty() ? Tr(L"Профиль", L"Profile") : page.profileName;
         if (page.app.id && !page.app.title.empty()) return page.app.title;
-        if (page.home) return Tr(L"Домой", L"Home");
-        if (!page.search.empty()) return Tr(L"Поиск: ", L"Search: ") + page.search;
+        if (page.home && page.searchKind == SearchKind::Apps) return Tr(L"Домой", L"Home");
+        if (!page.search.empty()) {
+            const auto label = page.searchKind == SearchKind::Users ? Tr(L"Пользователи: ", L"Users: ") :
+                               page.searchKind == SearchKind::Collections ? Tr(L"Коллекции: ", L"Collections: ") :
+                                                                          Tr(L"Поиск: ", L"Search: ");
+            return label + page.search;
+        }
         const auto category = std::find_if(categories_.begin(), categories_.end(),
             [&](const Category& item) { return item.id == page.category; });
         return category == categories_.end() ? Tr(L"Все приложения", L"All applications") : category->name;
@@ -3654,10 +3814,12 @@ private:
     void UpdateCommands() {
         UpdateNavigationCommands();
         ToolState(TB_ENABLEBUTTON, Up, downloadsVisible_ || detail_ || !home_);
-        const bool canOpen = !downloadsVisible_ && (selectedCollection_.id && !notificationsVisible_ ?
+        const bool canOpenUser = ShowingEntitySearch() && entitySearch_ == SearchKind::Users &&
+                                 ListView_GetNextItem(userSearchList_, -1, LVNI_SELECTED) >= 0;
+        const bool canOpen = canOpenUser || (!downloadsVisible_ && (selectedCollection_.id && !notificationsVisible_ ?
             ListView_GetNextItem(tiles_, -1, LVNI_SELECTED) >= 0 : !detail_ && (home_
             ? homeFocus_ >= 0 && static_cast<size_t>(homeFocus_) < homeEntries_.size() && homeEntries_[homeFocus_].CanOpen()
-            : ListView_GetNextItem(tiles_, -1, LVNI_SELECTED) >= 0));
+            : ListView_GetNextItem(tiles_, -1, LVNI_SELECTED) >= 0)));
         ToolState(TB_ENABLEBUTTON, Open, canOpen);
         EnableMenuItem(GetMenu(window_), Open, MF_BYCOMMAND | (canOpen ? MF_ENABLED : MF_GRAYED));
         const auto build = SelectedDistribution();
@@ -3863,6 +4025,18 @@ private:
         return index;
     }
 
+    void ConfigureCatalogTiles(HWND list, int height, int lines) const {
+        LVTILEVIEWINFO tile = {};
+        tile.cbSize = sizeof(tile);
+        tile.dwMask = LVTVIM_TILESIZE | LVTVIM_COLUMNS;
+        tile.dwFlags = LVTVIF_FIXEDSIZE;
+        tile.sizeTile.cx = TileWidth();
+        tile.sizeTile.cy = height;
+        tile.cLines = lines;
+        ListView_SetTileViewInfo(list, &tile);
+        ListView_Arrange(list, LVA_DEFAULT);
+    }
+
     void FitTiles() {
         const auto view = ListView_GetView(tiles_);
         if (view == LV_VIEW_DETAILS) {
@@ -3886,15 +4060,7 @@ private:
         if (height != tileHeight_ || columns != tileColumns_) {
             tileHeight_ = height;
             tileColumns_ = columns;
-            LVTILEVIEWINFO tile = {};
-            tile.cbSize = sizeof(tile);
-            tile.dwMask = LVTVIM_TILESIZE | LVTVIM_COLUMNS;
-            tile.dwFlags = LVTVIF_FIXEDSIZE;
-            tile.sizeTile.cx = TileWidth();
-            tile.sizeTile.cy = height;
-            tile.cLines = 2;
-            ListView_SetTileViewInfo(tiles_, &tile);
-            ListView_Arrange(tiles_, LVA_DEFAULT);
+            ConfigureCatalogTiles(tiles_, height, 2);
         }
         if (GetWindowLongW(tiles_, GWL_STYLE) & WS_HSCROLL)
             ShowScrollBar(tiles_, SB_HORZ, FALSE);
@@ -4069,8 +4235,33 @@ private:
         return DefSubclassProc(control, message, wParam, lParam);
     }
 
-    void SubmitSearch() {
-        ApplySearch();
+    void ShowSearchMenu() {
+        RECT button = {};
+        if (!SendMessageW(searchToolbar_, TB_GETRECT, RunCatalogSearch, reinterpret_cast<LPARAM>(&button))) return;
+        MapWindowPoints(searchToolbar_, nullptr, reinterpret_cast<POINT*>(&button), 2);
+        const auto menu = CreatePopupMenu();
+        if (!menu) return;
+        AppendMenuW(menu, MF_STRING, static_cast<UINT>(SearchKind::Users), Tr(L"Пользователи", L"Users"));
+        AppendMenuW(menu, MF_STRING, static_cast<UINT>(SearchKind::Collections), Tr(L"Коллекции", L"Collections"));
+        const auto choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                                           button.left, button.bottom, 0, window_, nullptr);
+        DestroyMenu(menu);
+        if (choice > 0) SubmitSearch(static_cast<SearchKind>(choice));
+    }
+
+    void SubmitSearch(SearchKind kind = SearchKind::Apps) {
+        wchar_t text[257] = {};
+        GetWindowTextW(searchEdit_, text, ARRAYSIZE(text));
+        std::wstring query(text);
+        const auto first = query.find_first_not_of(L" \t");
+        query = first == std::wstring::npos ? L"" :
+            query.substr(first, query.find_last_not_of(L" \t") - first + 1);
+        if (kind != SearchKind::Apps) {
+            if (query.empty()) SetFocus(searchEdit_);
+            else ShowEntitySearch(kind, query);
+            return;
+        }
+        ApplySearch(std::move(query));
         if (searchQuery_.empty() || apps_.items.empty()) {
             SetFocus(searchEdit_);
         } else {
@@ -4080,16 +4271,10 @@ private:
         }
     }
 
-    void ApplySearch() {
+    void ApplySearch(std::wstring query) {
         NavigationChange navigation(*this);
-        wchar_t text[257] = {};
-        GetWindowTextW(searchEdit_, text, ARRAYSIZE(text));
-        std::wstring query(text);
-        const auto first = query.find_first_not_of(L" \t");
-        query = first == std::wstring::npos ? L"" :
-            query.substr(first, query.find_last_not_of(L" \t") - first + 1);
         Lowercase(query);
-        if (query.empty() && searchQuery_.empty()) return;
+        if (query.empty() && searchQuery_.empty() && entitySearch_ == SearchKind::Apps) return;
 
         searchQuery_ = std::move(query);
         if (categoryId_ != 0) {
@@ -4103,16 +4288,223 @@ private:
         UpdateCommands();
     }
 
+    void CloseEntitySearch() {
+        if (entitySearch_ == SearchKind::Apps) return;
+        Stop(entitySearchJob_);
+        Stop(userSearchIconJob_);
+        if (entitySearch_ == SearchKind::Collections) {
+            ClearCollectionIcons();
+            userCollections_.clear();
+            collectionRects_.clear();
+            collectionsLoading_ = false;
+            collectionsError_.clear();
+        }
+        ListView_DeleteAllItems(userSearchList_);
+        if (userSearchImages_) ImageList_SetImageCount(userSearchImages_, userSearchFallback_ >= 0 ? 1 : 0);
+        for (auto* images : {&userSmallIcons_, &userLargeDetailsIcons_}) {
+            if (images->images) ImageList_SetImageCount(images->images, 0);
+            images->ready.clear();
+        }
+        userSearchResults_.clear();
+        entitySearch_ = SearchKind::Apps;
+        entityQuery_.clear();
+        detail_ = false;
+    }
+
+    void OpenSearchUser(int row = -1) {
+        if (!ShowingEntitySearch() || entitySearch_ != SearchKind::Users) return;
+        if (row < 0) row = ListView_GetNextItem(userSearchList_, -1, LVNI_SELECTED);
+        if (row < 0 || static_cast<size_t>(row) >= userSearchResults_.size()) return;
+        const auto user = userSearchResults_[row];
+        ShowUserProfile(user.id, user.name);
+    }
+
+    void PopulateSearchUsers(std::vector<UserSearchResult> users, const std::wstring& error) {
+        userSearchResults_ = std::move(users);
+        ChangeText(userSearchMessage_, error.empty() ? Tr(L"Пользователи не найдены.", L"No users found.") : error);
+        std::vector<std::wstring> urls;
+        for (size_t i = 0; i < userSearchResults_.size(); ++i) {
+            auto& user = userSearchResults_[i];
+            user.description = SummarizeDescription(user.description);
+            const int row = static_cast<int>(i);
+            InsertRow(userSearchList_, row, user.name, userSearchFallback_);
+            urls.push_back(user.avatar);
+        }
+        SetUserSearchView();
+        Layout();
+        if (userSearchResults_.empty()) return;
+        ListView_SetItemState(userSearchList_, 0, LVIS_FOCUSED | LVIS_SELECTED, LVIS_FOCUSED | LVIS_SELECTED);
+        if (ShowingEntitySearch() && GetFocus() == searchEdit_) {
+            wchar_t query[257] = {};
+            GetWindowTextW(searchEdit_, query, ARRAYSIZE(query));
+            if (entityQuery_ == query) SetFocus(userSearchList_);
+        }
+        if (userSearchImages_) {
+            Start<std::vector<std::string>>(userSearchIconJob_,
+                [this, urls = std::move(urls)](const Transfer& transfer) {
+                    return LoadImageBatch(CacheKind::Icons, urls, transfer);
+                },
+                [this](std::vector<std::string> images, const std::wstring& error) {
+                    if (!error.empty()) return;
+                    for (size_t i = 0; i < images.size(); ++i) {
+                        if (images[i].empty()) continue;
+                        const int image = AddImage(userSearchImages_, images[i]);
+                        if (image < 0) continue;
+                        if (UsesSmallCatalogIcons()) PrepareCompactIcon(UserCompactIcons(), userSearchImages_, image);
+                        LVITEMW item = {};
+                        item.mask = LVIF_IMAGE;
+                        item.iItem = static_cast<int>(i);
+                        item.iImage = image;
+                        ListView_SetItem(userSearchList_, &item);
+                    }
+                });
+        }
+    }
+
+    static bool SearchContains(const std::wstring& text, const std::wstring& query) {
+        auto folded = text;
+        Lowercase(folded);
+        return folded.find(query) != std::wstring::npos;
+    }
+
+    bool MatchesAppSearch(const App& app) const {
+        const auto match = [&](SearchField field, const std::wstring& text) {
+            return (searchFields_ & field) && SearchContains(text, searchQuery_);
+        };
+        if (match(SearchAppTitle, app.title) || match(SearchAppSlogan, app.slogan) ||
+            match(SearchAppDescription, app.description) || match(SearchAppRequirements, app.requirements) ||
+            match(SearchAppPlatforms, app.platforms) || match(SearchAppAuthor, app.author) ||
+            match(SearchAppPublisher, app.publisher) || match(SearchAppVersion, app.version)) return true;
+        if ((searchFields_ & SearchAppPlatforms) &&
+            std::any_of(app.platformCodes.begin(), app.platformCodes.end(),
+                [&](const std::wstring& code) { return SearchContains(code, searchQuery_); })) return true;
+        if (!(searchFields_ & SearchAppReviews)) return false;
+        const auto reviews = searchableReviews_.find(app.id);
+        return reviews != searchableReviews_.end() && reviews->second.find(searchQuery_) != std::wstring::npos;
+    }
+
+    void FilterPublicCollections(const std::vector<UserCollection>& collections) {
+        auto query = entityQuery_;
+        Lowercase(query);
+        for (const auto& collection : collections) {
+            if (((searchFields_ & SearchCollectionTitle) && SearchContains(collection.title, query)) ||
+                ((searchFields_ & SearchCollectionDescription) && SearchContains(collection.description, query)) ||
+                ((searchFields_ & SearchCollectionOwner) && SearchContains(collection.ownerName, query)))
+                userCollections_.push_back(collection);
+        }
+        Layout();
+        LoadCollectionIcons();
+    }
+
+    void SearchUserFields(const std::wstring& query, bool refresh) {
+        const auto fields = searchFields_ & (SearchUserName | SearchUserDescription | SearchUserApps);
+        if (!fields) {
+            PopulateSearchUsers({}, {});
+            return;
+        }
+        Start<UserSearchBatch>(entitySearchJob_,
+            [query, fields, refresh, publishedApps = publishedSearchApps_,
+             language = languagePreferences_.catalog](const Transfer& transfer) {
+                UserSearchBatch result;
+                Store store(language);
+                const std::wstring scope = fields == SearchUserName ? query : L"";
+                auto cached = refresh ? CachedList<UserSearchResult>{} : ReadCachedUsers(language, scope);
+                auto users = cached.found ? std::move(cached.items) : store.SearchUsers(scope, transfer);
+                if (!cached.found) SaveCachedUsers(language, scope, users, transfer.stop);
+                if (fields == SearchUserName) {
+                    result.matches = std::move(users);
+                    return result;
+                }
+                result.publishedApps = publishedApps;
+                auto folded = query;
+                Lowercase(folded);
+                std::unordered_set<int> matchingPublishers;
+                if (fields & SearchUserApps) {
+                    if (!result.publishedApps) {
+                        auto titles = std::make_shared<std::vector<std::pair<int, std::wstring>>>();
+                        auto catalog = ReadCachedApps(language, 0);
+                        if (!catalog.found || catalog.needsRefresh) {
+                            catalog.items = store.Apps(0, transfer);
+                            try { SaveCachedApps(language, 0, catalog.items, transfer.stop); }
+                            catch (const std::wstring&) {
+                                // Published titles can still be searched if the cache cannot be written.
+                            }
+                        }
+                        for (auto& app : catalog.items) {
+                            if (app.publisherId > 0) {
+                                Lowercase(app.title);
+                                titles->emplace_back(app.publisherId, std::move(app.title));
+                            }
+                        }
+                        result.publishedApps = std::move(titles);
+                    }
+                    for (const auto& app : *result.publishedApps) {
+                        if (app.second.find(folded) != std::wstring::npos) matchingPublishers.insert(app.first);
+                    }
+                }
+                for (auto& user : users) {
+                    if (WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) break;
+                    if (((fields & SearchUserName) && SearchContains(user.name, folded)) ||
+                        ((fields & SearchUserDescription) && SearchContains(user.description, folded)) ||
+                        matchingPublishers.count(user.id))
+                        result.matches.push_back(std::move(user));
+                }
+                return result;
+            },
+            [this](UserSearchBatch result, const std::wstring& error) {
+                if (error.empty() && result.publishedApps) publishedSearchApps_ = std::move(result.publishedApps);
+                PopulateSearchUsers(std::move(result.matches), error);
+            });
+    }
+
+    void ShowEntitySearch(SearchKind kind, const std::wstring& query, bool keepDownloads = false, bool refresh = false) {
+        NavigationChange navigation(*this);
+        CloseUserProfile();
+        Stop(browseJob_);
+        if (detail_) ClearDetailMedia();
+        ClearSearch();
+        entitySearch_ = kind;
+        entityQuery_ = query;
+        SetWindowTextW(searchEdit_, query.c_str());
+        home_ = false;
+        downloadsVisible_ = keepDownloads;
+        detail_ = true;
+        categoryId_ = 0;
+        fillingTree_ = true;
+        TreeView_SelectItem(tree_, TreeView_GetRoot(tree_));
+        fillingTree_ = false;
+        detailScroll_ = 0;
+        if (kind == SearchKind::Users) {
+            ChangeText(userSearchMessage_, Tr(L"Поиск пользователей…", L"Searching for users…"));
+            SearchUserFields(query, refresh);
+        } else if (searchFields_ & (SearchCollectionTitle | SearchCollectionDescription | SearchCollectionOwner)) {
+            collectionsLoading_ = true;
+            Start<std::vector<UserCollection>>(entitySearchJob_,
+                [language = languagePreferences_.catalog, refresh](const Transfer& transfer) {
+                    auto cached = refresh ? CachedList<UserCollection>{} : ReadCachedCollections(language, 0, false);
+                    if (cached.found) return std::move(cached.items);
+                    auto items = Store(language).PublicCollections(transfer);
+                    SaveCachedCollections(language, 0, false, items, transfer.stop);
+                    return items;
+                },
+                [this](std::vector<UserCollection> collections, const std::wstring& error) {
+                    collectionsLoading_ = false;
+                    collectionsError_ = error;
+                    if (error.empty()) FilterPublicCollections(collections);
+                    else Layout();
+                });
+        }
+        Layout();
+        UpdateCommands();
+        if (!keepDownloads) SetFocus(kind == SearchKind::Users ? searchEdit_ : detailPanel_);
+    }
+
     void ShowFilteredApps() {
         std::vector<App> results;
         if (!WaitingForPlatforms()) {
             for (const auto& app : catalogApps_) {
                 if (!MatchesPlatform(app)) continue;
-                if (categoryId_ == 0 && !searchQuery_.empty()) {
-                    auto title = app.title;
-                    Lowercase(title);
-                    if (title.find(searchQuery_) == std::wstring::npos) continue;
-                }
+                if (categoryId_ == 0 && !searchQuery_.empty() && !MatchesAppSearch(app)) continue;
                 results.push_back(app);
             }
         }
@@ -4172,10 +4564,12 @@ private:
             });
     }
 
-    void LoadApps() {
+    void LoadApps(bool refresh = false) {
         const int category = categoryId_;
         if (loadedCategory_ == category) {
-            RefreshApps(category);
+            ShowFilteredApps();
+            if (refresh) RefreshApps(category);
+            else if (!downloadJob_) Status(categoryError_);
             return;
         }
         StopIcons();
@@ -4186,9 +4580,11 @@ private:
         Overlay(Tr(L"Загрузка каталога…", L"Loading catalog…"));
         Start<CachedApps>(browseJob_,
             [category, language = languagePreferences_.catalog](const Transfer&) { return ReadCachedApps(language, category); },
-            [this, category](CachedApps cached, const std::wstring&) {
+            [this, category, refresh](CachedApps cached, const std::wstring&) {
                 if (cached.found) ShowApps(category, std::move(cached.items));
-                RefreshApps(category);
+                const bool refreshLegacy = cached.needsRefresh && legacyCategoryRefreshes_.insert(category).second;
+                if (refresh || !cached.found || refreshLegacy) RefreshApps(category);
+                else if (!downloadJob_) Status(categoryError_);
             });
     }
 
@@ -4238,22 +4634,24 @@ private:
         return catalogView_ == CatalogView::DetailsLarge ? largeDetailsIcons_ : smallCatalogIcons_;
     }
 
-    void AttachSmallCatalogImages() {
-        auto& icons = ActiveCompactIcons();
+    void AttachCompactImages(HWND list, CatalogIconList& icons) {
         if (!icons.images) {
             const bool large = catalogView_ == CatalogView::DetailsLarge;
             const int width = large ? Px(24) : GetSystemMetrics(SM_CXSMICON);
             const int height = large ? Px(24) : GetSystemMetrics(SM_CYSMICON);
             icons.images = ImageList_Create(width, height, ILC_COLOR32 | ILC_MASK, 1, 16);
         }
-        if (ListView_GetImageList(tiles_, LVSIL_SMALL) != icons.images)
-            ListView_SetImageList(tiles_, icons.images, LVSIL_SMALL);
+        if (ListView_GetImageList(list, LVSIL_SMALL) != icons.images)
+            ListView_SetImageList(list, icons.images, LVSIL_SMALL);
     }
 
-    void PrepareSmallCatalogIcon(int index) {
-        auto& icons = ActiveCompactIcons();
-        if (!icons.images || !imageList_ || index < 0) return;
-        const int count = ImageList_GetImageCount(imageList_);
+    void AttachSmallCatalogImages() {
+        AttachCompactImages(tiles_, ActiveCompactIcons());
+    }
+
+    static void PrepareCompactIcon(CatalogIconList& icons, HIMAGELIST source, int index) {
+        if (!icons.images || !source || index < 0) return;
+        const int count = ImageList_GetImageCount(source);
         if (index >= count) return;
         if (icons.ready.size() < static_cast<size_t>(count)) {
             if (!ImageList_SetImageCount(icons.images, count)) return;
@@ -4262,12 +4660,16 @@ private:
         if (icons.ready[index]) return;
         int width = 0, height = 0;
         if (!ImageList_GetIconSize(icons.images, &width, &height)) return;
-        const auto icon = ImageList_GetIcon(imageList_, index, ILD_TRANSPARENT);
+        const auto icon = ImageList_GetIcon(source, index, ILD_TRANSPARENT);
         if (!icon) return;
         const auto resized = static_cast<HICON>(CopyImage(icon, IMAGE_ICON, width, height, 0));
         icons.ready[index] = ImageList_ReplaceIcon(icons.images, index, resized ? resized : icon) >= 0;
         if (resized) DestroyIcon(resized);
         DestroyIcon(icon);
+    }
+
+    void PrepareSmallCatalogIcon(int index) {
+        PrepareCompactIcon(ActiveCompactIcons(), imageList_, index);
     }
 
     const std::vector<App>& TileApps() const {
@@ -4300,11 +4702,31 @@ private:
         iconCursor_ = 0;
     }
 
+    bool ShowSearchSlogans() const {
+        return categoryId_ == 0 && !searchQuery_.empty() && !selectedCollection_.id;
+    }
+
+    void UpdateCatalogDescriptionColumn() {
+        const bool slogans = ShowSearchSlogans();
+        if (catalogSloganColumn_ == slogans) return;
+        catalogSloganColumn_ = slogans;
+        const RedrawPause redraw(tiles_);
+        LVCOLUMNW column = {};
+        column.mask = LVCF_TEXT;
+        column.pszText = const_cast<wchar_t*>(slogans ? Tr(L"Слоган", L"Tagline") : Tr(L"Описание", L"Description"));
+        ListView_SetColumn(tiles_, 2, &column);
+        if (IsDetailsView(catalogView_)) {
+            const int count = ListView_GetItemCount(tiles_);
+            for (int row = 0; row < count; ++row) SetCatalogSubitems(row);
+        }
+    }
+
     void SetCatalogSubitems(int row) {
         const auto& app = TileApps()[row];
         SetCell(tiles_, row, 1, app.author);
         if (IsDetailsView(catalogView_)) {
-            SetCell(tiles_, row, 2, SummarizeDescription(app.description));
+            const auto& text = ShowSearchSlogans() && !app.slogan.empty() ? app.slogan : app.description;
+            SetCell(tiles_, row, 2, SummarizeDescription(text));
         } else {
             SetCell(tiles_, row, 2, app.platforms);
             UINT columns[] = {1, 2};
@@ -4333,23 +4755,104 @@ private:
         FitTiles();
     }
 
+    static UINT NativeCatalogView(CatalogView view) {
+        constexpr UINT controls[] = {LV_VIEW_ICON, LV_VIEW_LIST, LV_VIEW_DETAILS, LV_VIEW_DETAILS, LV_VIEW_TILE, LV_VIEW_TILE};
+        return controls[static_cast<UINT>(view)];
+    }
+
+    CatalogIconList& UserCompactIcons() {
+        return catalogView_ == CatalogView::DetailsLarge ? userLargeDetailsIcons_ : userSmallIcons_;
+    }
+
+    void FitUserSearchView() {
+        RECT client = {};
+        GetClientRect(userSearchList_, &client);
+        if (client.right == userSearchViewWidth_) return;
+        userSearchViewWidth_ = client.right;
+        if (IsDetailsView(catalogView_)) {
+            const int available = client.right - ListView_GetColumnWidth(userSearchList_, 0);
+            ListView_SetColumnWidth(userSearchList_, 1, (std::max)(Px(120), available));
+        } else if (ListView_GetView(userSearchList_) == LV_VIEW_TILE) {
+            ListView_Arrange(userSearchList_, LVA_DEFAULT);
+            if (GetWindowLongW(userSearchList_, GWL_STYLE) & WS_HSCROLL)
+                ShowScrollBar(userSearchList_, SB_HORZ, FALSE);
+        }
+    }
+
+    void SetCatalogListStyles(HWND list) const {
+        const bool tiles = catalogView_ == CatalogView::Tiles || StoreCardsView();
+        if (tiles) {
+            if (const auto tooltip = ListView_GetToolTips(list))
+                SendMessageW(tooltip, TTM_POP, 0, 0);
+        }
+        const DWORD styles = (IsDetailsView(catalogView_) ? LVS_EX_FULLROWSELECT : 0) |
+                             (tiles ? 0 : LVS_EX_LABELTIP);
+        ListView_SetExtendedListViewStyleEx(list, LVS_EX_FULLROWSELECT | LVS_EX_LABELTIP, styles);
+    }
+
+    void SetUserSearchView() {
+        const RedrawPause redraw(userSearchList_);
+        const auto view = NativeCatalogView(catalogView_);
+        if (ListView_GetView(userSearchList_) != view &&
+            ListView_SetView(userSearchList_, view) == static_cast<DWORD>(-1)) return;
+        userSearchViewWidth_ = -1;
+        SetCatalogListStyles(userSearchList_);
+        if (view == LV_VIEW_ICON) {
+            ListView_SetIconSpacing(userSearchList_, Px(96), Px(88));
+            ListView_Arrange(userSearchList_, LVA_DEFAULT);
+        } else if (view == LV_VIEW_TILE) {
+            ConfigureCatalogTiles(userSearchList_, TilePitchHeight(), 1);
+            if (!StoreCardsView()) {
+                UINT column = 1;
+                LVTILEINFO info = {};
+                info.cbSize = LVTILEINFO_V5_SIZE;
+                info.cColumns = 1;
+                info.puColumns = &column;
+                const int count = ListView_GetItemCount(userSearchList_);
+                for (int row = 0; row < count; ++row) {
+                    SetCell(userSearchList_, row, 1, userSearchResults_[row].description);
+                    info.iItem = row;
+                    ListView_SetTileInfo(userSearchList_, &info);
+                }
+            }
+        } else {
+            ListView_SetColumnWidth(userSearchList_, 0, Px(190));
+        }
+        if (UsesSmallCatalogIcons()) {
+            auto& images = UserCompactIcons();
+            AttachCompactImages(userSearchList_, images);
+            const bool detailed = IsDetailsView(catalogView_);
+            const int count = ListView_GetItemCount(userSearchList_);
+            for (int row = 0; row < count; ++row) {
+                if (detailed) SetCell(userSearchList_, row, 1, userSearchResults_[row].description);
+                LVITEMW item = {};
+                item.mask = LVIF_IMAGE;
+                item.iItem = row;
+                if (ListView_GetItem(userSearchList_, &item))
+                    PrepareCompactIcon(images, userSearchImages_, item.iImage);
+            }
+        }
+        FitUserSearchView();
+        const int selected = ListView_GetNextItem(userSearchList_, -1, LVNI_SELECTED);
+        if (selected >= 0) ListView_EnsureVisible(userSearchList_, selected, FALSE);
+    }
+
     void SetCatalogView(CatalogView view, bool openFromHome = true) {
         const auto previous = catalogView_;
-        const UINT controls[] = {LV_VIEW_ICON, LV_VIEW_LIST, LV_VIEW_DETAILS, LV_VIEW_DETAILS, LV_VIEW_TILE, LV_VIEW_TILE};
+        const auto nativeView = NativeCatalogView(view);
         const auto position = static_cast<UINT>(view);
         const int selected = ListView_GetNextItem(tiles_, -1, LVNI_SELECTED);
         {
             const RedrawPause redraw(tiles_);
-            if (ListView_GetView(tiles_) != controls[position] &&
-                ListView_SetView(tiles_, controls[position]) == static_cast<DWORD>(-1)) return;
+            if (ListView_GetView(tiles_) != nativeView &&
+                ListView_SetView(tiles_, nativeView) == static_cast<DWORD>(-1)) return;
 
             catalogView_ = view;
             catalogListWheel_ = 0;
             catalogDetailsWidth_ = -1;
             tileHeight_ = tileColumns_ = -1;
-            CheckMenuRadioItem(viewMenu_, 0, ARRAYSIZE(controls) - 1, position, MF_BYPOSITION);
-            ListView_SetExtendedListViewStyleEx(tiles_, LVS_EX_FULLROWSELECT,
-                IsDetailsView(view) ? LVS_EX_FULLROWSELECT : 0);
+            CheckMenuRadioItem(viewMenu_, 0, static_cast<UINT>(CatalogView::Cards), position, MF_BYPOSITION);
+            SetCatalogListStyles(tiles_);
 
             if (view == CatalogView::Icons) {
                 ListView_SetIconSpacing(tiles_, Px(96), Px(88));
@@ -4378,6 +4881,7 @@ private:
             if (selected >= 0) ListView_EnsureVisible(tiles_, selected, FALSE);
         }
 
+        SetUserSearchView();
         if (openFromHome && home_ && !detail_ && !downloadsVisible_ && view <= CatalogView::DetailsLarge) {
             TreeView_SelectItem(tree_, TreeView_GetRoot(tree_));
             SelectCategory(0);
@@ -4883,6 +5387,20 @@ private:
         SelectCategory(id);
     }
 
+    void ActivateCategoryItem(HTREEITEM row) {
+        TVITEMW item = {};
+        item.mask = TVIF_PARAM;
+        item.hItem = row;
+        if (!row || !TreeView_GetItem(tree_, &item)) return;
+        const int id = static_cast<int>(item.lParam);
+        NavigationChange navigation(*this);
+        const bool changedPage = home_ || detail_ || downloadsVisible_ || id != categoryId_;
+        const bool clearQuery = id == 0 && (!searchQuery_.empty() || ShowingEntitySearch());
+        if (clearQuery) ClearSearch();
+        SelectCategory(id);
+        if (id == 0 && loadedCategory_ == 0 && (changedPage || clearQuery)) ShowFilteredApps();
+    }
+
     void SelectCategory(int id) {
         NavigationChange navigation(*this);
         if (!home_ && !downloadsVisible_ && !detail_ && id == categoryId_) return;
@@ -5035,6 +5553,7 @@ private:
     }
 
     void CloseUserProfile() {
+        CloseEntitySearch();
         CloseNotifications();
         CloseCollections();
         if (!profileId_) return;
@@ -5052,6 +5571,7 @@ private:
     void ShowUserProfile(int id, const std::wstring& name = {}) {
         NavigationChange navigation(*this);
         if (id <= 0) return;
+        CloseEntitySearch();
         CloseNotifications();
         if (collectionsVisible_) {
             if (collectionsReturnToDetail_) detailScroll_ = collectionsReturnScroll_;
@@ -5207,6 +5727,7 @@ private:
         NavigationChange navigation(*this);
         if (collection.id <= 0) return;
         const auto selected = collection;
+        CloseEntitySearch();
         const bool own = collectionsVisible_ && !collectionsOwner_;
         if (own && (!accountSession_ || accountJob_)) return;
         if (!selectedCollection_.id) {
@@ -5215,7 +5736,7 @@ private:
         }
         if (!collectionsVisible_) {
             collectionsOwner_ = profileId_;
-            collectionsReturnToDetail_ = true;
+            collectionsReturnToDetail_ = detail_;
             collectionsReturnScroll_ = detailScroll_;
         }
         const auto generation = ++collectionsGeneration_;
@@ -5292,6 +5813,7 @@ private:
         StartAccountRead<bool>(
             [appId, collectionId](AccountSession& session, const Transfer& transfer) {
                 Store().RemoveFromCollection(collectionId, appId, session, transfer);
+                InvalidateCachedCollections();
                 return true;
             },
             [this, generation, appId, collectionId](bool, const std::wstring& error) {
@@ -5379,6 +5901,7 @@ private:
             Command(Account);
             return;
         }
+        CloseEntitySearch();
         if (!notificationsVisible_) {
             notificationsReturnToDetail_ = detail_;
             notificationsReturnScroll_ = detailScroll_;
@@ -5445,12 +5968,22 @@ private:
         if (detailScroll_ + client.bottom >= notificationRows_.back().bottom) LoadNotificationPage();
     }
 
-    void ShowCollections(int owner) {
+    static std::vector<UserCollection> LoadOwnerCollections(CatalogLanguage language, int owner, bool own, bool refresh,
+                                                             AccountSession& session, const Transfer& transfer) {
+        auto cached = refresh ? CachedList<UserCollection>{} : ReadCachedCollections(language, owner, own);
+        if (cached.found) return std::move(cached.items);
+        auto items = Store(language).Collections(owner, session, transfer);
+        SaveCachedCollections(language, owner, own, items, transfer.stop);
+        return items;
+    }
+
+    void ShowCollections(int owner, bool refresh = false) {
         NavigationChange navigation(*this);
         if (!owner && (!accountSession_ || accountJob_)) {
             if (!accountSession_) Command(Account);
             return;
         }
+        CloseEntitySearch();
         CloseNotifications();
         if (!collectionsVisible_) {
             collectionsReturnToDetail_ = detail_;
@@ -5482,15 +6015,22 @@ private:
         const auto language = languagePreferences_.catalog;
         if (owner) {
             Start<std::vector<UserCollection>>(collectionsJob_,
-                [owner, language](const Transfer& transfer) {
+                [owner, language, refresh](const Transfer& transfer) {
                     AccountSession anonymous;
-                    return Store(language).Collections(owner, anonymous, transfer);
+                    return LoadOwnerCollections(language, owner, false, refresh, anonymous, transfer);
                 }, finish);
         } else {
-            StartAccountRead<std::vector<UserCollection>>(
-                [language](AccountSession& session, const Transfer& transfer) {
-                    return Store(language).Collections(0, session, transfer);
-                }, finish);
+            using Result = std::pair<int, std::vector<UserCollection>>;
+            StartAccountRead<Result>(
+                [language, profile = accountProfileId_, refresh](AccountSession& session, const Transfer& transfer) {
+                    const Store store(language);
+                    const int ownerId = profile > 0 ? profile : store.CollectionOwner(session, transfer);
+                    return Result{ownerId, LoadOwnerCollections(language, ownerId, true, refresh, session, transfer)};
+                },
+                [this, finish](Result result, const std::wstring& error) {
+                    if (error.empty() && accountSession_) accountProfileId_ = result.first;
+                    finish(std::move(result.second), error);
+                });
         }
         Layout();
         UpdateCommands();
@@ -5774,7 +6314,7 @@ private:
             }
             const POINT hit = {point.x, point.y + self.detailScroll_};
             if (self.notificationsVisible_) return 0;
-            if (self.collectionsVisible_) {
+            if (self.collectionsVisible_ || self.entitySearch_ == SearchKind::Collections) {
                 if (self.CollectionEditAt(hit)) self.ToggleCollectionEditing();
                 else if (const auto* collection = self.CollectionAt(hit)) self.ShowCollection(*collection);
                 return 0;
@@ -5826,7 +6366,7 @@ private:
                 }
                 if (self.notificationsVisible_) break;
                 point.y += self.detailScroll_;
-                if (self.collectionsVisible_) {
+                if (self.collectionsVisible_ || self.entitySearch_ == SearchKind::Collections) {
                     if (self.CollectionEditAt(point) || self.CollectionAt(point)) {
                         SetCursor(LoadCursorW(nullptr, IDC_HAND));
                         return TRUE;
@@ -6004,7 +6544,7 @@ private:
             }
         }
 
-        if (profileId_ || collectionsVisible_ || notificationsVisible_)
+        if (profileId_ || collectionsVisible_ || notificationsVisible_ || ShowingEntitySearch())
             for (auto& item : controls) item.visible = false;
         return controls;
     }
@@ -6292,7 +6832,7 @@ private:
             PositionDetailViewport(client, right, scrollbar);
             return;
         }
-        if (collectionsVisible_) {
+        if (collectionsVisible_ || entitySearch_ == SearchKind::Collections) {
             detailHeight_ = LayoutCollections(left, width);
             PositionDetailViewport(client, right, scrollbar);
             return;
@@ -6551,13 +7091,13 @@ private:
             collectionAppsTop_ = CollectionHeaderHeight(width);
             return collectionAppsTop_ + (collectionApps_.empty() ? Px(36) : 0);
         }
-        const int top = collectionsOwner_ && !profile_.name.empty() ? Px(26) : Px(9);
+        const int top = entitySearch_ == SearchKind::Apps && collectionsOwner_ && !profile_.name.empty() ? Px(26) : Px(9);
         return LayoutCollectionGrid(left, top, width, userCollections_.size(),
             [this](size_t, RECT bounds) { collectionRects_.push_back(bounds); }) + Px(36);
     }
 
     const UserCollection* CollectionAt(POINT point) const {
-        if (!ShowingCollectionOverview()) return nullptr;
+        if (!ShowingCollectionOverview() && !(ShowingEntitySearch() && entitySearch_ == SearchKind::Collections)) return nullptr;
         for (size_t i = 0; i < collectionRects_.size(); ++i)
             if (userCollections_[i].id > 0 && PtInRect(&collectionRects_[i], point)) return &userCollections_[i];
         return nullptr;
@@ -6661,12 +7201,13 @@ private:
             }
             return;
         }
-        const bool showOwner = collectionsOwner_ && !profile_.name.empty();
+        const bool showOwner = entitySearch_ == SearchKind::Apps && collectionsOwner_ && !profile_.name.empty();
         if (showOwner)
             TextAt(dc, font_, text, RECT{left, y + Px(5), right, y + Px(22)}, profile_.name);
         if (userCollections_.empty()) {
             const auto message = collectionsLoading_ ? Tr(L"Загрузка коллекций…", L"Loading collections…") :
-                !collectionsError_.empty() ? collectionsError_ : !collectionsOwner_ ?
+                !collectionsError_.empty() ? collectionsError_ : entitySearch_ == SearchKind::Collections ?
+                    Tr(L"Коллекции не найдены.", L"No collections found.") : !collectionsOwner_ ?
                     Tr(L"У вас пока нет коллекций.", L"You have no collections yet.") :
                     Tr(L"У пользователя нет публичных коллекций.", L"This user has no public collections.");
             const int top = y + Px(showOwner ? 26 : 9);
@@ -6908,7 +7449,7 @@ private:
             DrawNotifications(dc, dirty, edge - DetailPadding(), scroll);
             return;
         }
-        if (collectionsVisible_) {
+        if (collectionsVisible_ || entitySearch_ == SearchKind::Collections) {
             DrawCollections(dc, dirty, edge - DetailPadding(), scroll);
             return;
         }
@@ -7642,6 +8183,7 @@ private:
             [id = app_.id, language = languagePreferences_.catalog, snapshot = builds_](const Transfer& transfer) {
                 auto builds = snapshot;
                 Store(language).LoadBuildNotes(id, builds, transfer);
+                UpdateCachedDistributionNotes(language, id, builds, transfer.stop);
                 return builds;
             },
             [this](std::vector<Distribution> withNotes, const std::wstring& error) {
@@ -7676,7 +8218,11 @@ private:
 
         Start<std::vector<Distribution>>(distributionListJob_,
             [id = app.id, language = languagePreferences_.catalog](const Transfer& transfer) {
-                return Store(language).Builds(id, transfer);
+                auto cached = ReadCachedDistributions(language, id);
+                if (cached.found) return std::move(cached.items);
+                auto builds = Store(language).Builds(id, transfer);
+                SaveCachedDistributions(language, id, builds, transfer.stop);
+                return builds;
             },
             [this](std::vector<Distribution> builds, const std::wstring& error) {
                 distributionBuilds_ = std::move(builds);
@@ -7850,18 +8396,47 @@ private:
             });
     }
 
-    void LoadDetails() {
+    void LoadDetails(bool refresh = false) {
         const int id = app_.id;
         Overlay(Tr(L"Загрузка дистрибуций…", L"Loading distributions…"));
         Status(Tr(L"Получение карточки приложения…", L"Loading application details…"));
         Start<AppDetails>(browseJob_,
-            [id, language = languagePreferences_.catalog](const Transfer& transfer) {
-                return Store(language).Details(id, transfer);
+            [id, language = languagePreferences_.catalog, refresh](const Transfer& transfer) {
+                auto cached = ReadCachedDistributions(language, id);
+                const bool useCache = cached.found && !refresh;
+                AppDetails result;
+                try {
+                    result = Store(language).Details(id, transfer, useCache ? &cached.items : nullptr);
+                } catch (const std::wstring& error) {
+                    if (!cached.found || WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) throw;
+                    result.detailsError = error;
+                    result.builds = std::move(cached.items);
+                    return result;
+                }
+                if (!useCache) {
+                    if (result.buildsError.empty()) SaveCachedDistributions(language, id, result.builds, transfer.stop);
+                    else if (cached.found) {
+                        result.builds = std::move(cached.items);
+                        result.buildsError.clear();
+                    }
+                }
+                return result;
             },
             [this](AppDetails result, const std::wstring& error) {
                 if (error.empty() && result.detailsError.empty()) {
                     ClearDetailMedia();
                     app_ = std::move(result.app);
+                    if (!app_.reviewsUnavailable) {
+                        if (app_.reviews.empty()) {
+                            searchableReviews_.erase(app_.id);
+                        } else {
+                            auto& text = searchableReviews_[app_.id];
+                            text.clear();
+                            for (const auto& review : app_.reviews)
+                                text += review.text + L"\n" + review.developerReply + L"\n";
+                            Lowercase(text);
+                        }
+                    }
                     Describe();
                     LoadDetailMedia();
                 }
@@ -8555,6 +9130,9 @@ private:
 
     void ReloadCatalog() {
         CloseUserProfile();
+        legacyCategoryRefreshes_.clear();
+        publishedSearchApps_.reset();
+        searchableReviews_.clear();
         for (auto** job : {&browseJob_, &homeJob_, &categoryJob_, &platformJob_, &bannerJob_}) Stop(*job);
         if (distributionWindow_) DestroyWindow(distributionWindow_);
         if (detail_) ClearDetailMedia();
@@ -8760,7 +9338,7 @@ private:
         explicit SettingsDialog(Window& owner) : window(owner) {}
 
         Window& window;
-        HWND pages[6] = {};
+        HWND pages[7] = {};
         ServerConfig server = ReadServerConfig();
         bool automaticPlatforms = true;
         bool updatingPlatformList = false;
@@ -8845,25 +9423,32 @@ private:
 
     static CacheSettings SelectedCacheSettings(HWND page) {
         return {SelectedCacheLifetime(page, IDC_CACHE_CATALOG), SelectedCacheLifetime(page, IDC_CACHE_ICONS),
-                SelectedCacheLifetime(page, IDC_CACHE_SCREENSHOTS)};
+                SelectedCacheLifetime(page, IDC_CACHE_SCREENSHOTS), SelectedCacheLifetime(page, IDC_CACHE_DISTRIBUTIONS),
+                SelectedCacheLifetime(page, IDC_CACHE_COLLECTIONS), SelectedCacheLifetime(page, IDC_CACHE_USERS)};
     }
 
     static bool CacheSettingsChanged(const CacheSettings& selected, const CacheSettings& current) {
         return selected.catalog != current.catalog || selected.icons != current.icons ||
-               selected.screenshots != current.screenshots;
+               selected.screenshots != current.screenshots || selected.distributions != current.distributions ||
+               selected.collections != current.collections || selected.users != current.users;
     }
 
     void UpdateCacheOptimization() {
         if (!cacheSettingsPage_) return;
         SetEnabled(GetDlgItem(cacheSettingsPage_, IDC_CACHE_OPTIMIZE), !cacheOptimizeJob_);
-        SetDlgItemTextW(cacheSettingsPage_, IDC_CACHE_STATUS,
-                        cacheOptimizeJob_ ? Tr(L"Оптимизация базы…", L"Optimizing the database…") : cacheOptimizationMessage_.c_str());
+        std::wstring status = cacheOptimizationMessage_;
+        if (cacheOptimizeJob_) {
+            const std::lock_guard<std::mutex> lock(cacheOptimizationMutex_);
+            status = cacheOptimizationProgress_;
+        }
+        ChangeText(GetDlgItem(cacheSettingsPage_, IDC_CACHE_STATUS), status);
     }
 
     void MaintainCache() {
         if (!cacheOpened_ || cacheOptimizeJob_ || cacheMaintenanceJob_) return;
         const auto timed = [](CacheLifetime lifetime) { return static_cast<int>(lifetime) > 0; };
-        if (!timed(cacheSettings_.catalog) && !timed(cacheSettings_.icons) && !timed(cacheSettings_.screenshots))
+        if (!timed(cacheSettings_.catalog) && !timed(cacheSettings_.icons) && !timed(cacheSettings_.screenshots) &&
+            !timed(cacheSettings_.distributions) && !timed(cacheSettings_.collections) && !timed(cacheSettings_.users))
             return;
 
         Start<bool>(cacheMaintenanceJob_,
@@ -8876,9 +9461,16 @@ private:
 
     void OptimizeCatalogCache() {
         if (cacheOptimizeJob_) return;
+        {
+            const std::lock_guard<std::mutex> lock(cacheOptimizationMutex_);
+            cacheOptimizationProgress_ = Tr(L"Подготовка баз…", L"Preparing databases…");
+        }
         Start<bool>(cacheOptimizeJob_,
-            [](const Transfer& transfer) {
-                OptimizeCache(transfer.stop);
+            [this](const Transfer& transfer) {
+                OptimizeCache(transfer.stop, [this](const std::wstring& progress) {
+                    const std::lock_guard<std::mutex> lock(cacheOptimizationMutex_);
+                    cacheOptimizationProgress_ = progress;
+                });
                 return true;
             },
             [this](bool, const std::wstring& error) {
@@ -8918,6 +9510,14 @@ private:
         SetDlgItemTextW(page, IDC_SERVER_WEBSITE, config.website.c_str());
     }
 
+    static DWORD SelectedSearchFields(HWND page) {
+        DWORD fields = 0;
+        for (const auto& option : SearchOptions) {
+            if (IsDlgButtonChecked(page, option.control) == BST_CHECKED) fields |= option.field;
+        }
+        return fields;
+    }
+
     static INT_PTR CALLBACK SettingsPageDispatch(HWND page, UINT message, WPARAM wParam, LPARAM lParam) {
         if (message == WM_INITDIALOG) {
             EnableThemeDialogTexture(page, ETDT_ENABLETAB);
@@ -8929,7 +9529,10 @@ private:
                 return SendMessageW(GetParent(page), message, wParam, lParam);
         }
         if (message == WM_COMMAND) {
-            switch (LOWORD(wParam)) {
+            const auto command = LOWORD(wParam);
+            if (command >= IDC_SEARCH_APP_TITLE && command <= IDC_SEARCH_USER_APPS && HIWORD(wParam) == BN_CLICKED)
+                return SendMessageW(GetParent(page), message, wParam, lParam);
+            switch (command) {
             case IDC_BROWSE_FOLDER:
             case IDC_DEFAULT_FOLDER:
             case IDC_CACHE_OPTIMIZE:
@@ -8950,6 +9553,9 @@ private:
             case IDC_CACHE_CATALOG:
             case IDC_CACHE_ICONS:
             case IDC_CACHE_SCREENSHOTS:
+            case IDC_CACHE_DISTRIBUTIONS:
+            case IDC_CACHE_COLLECTIONS:
+            case IDC_CACHE_USERS:
             case IDC_UPDATE_SOURCE:
                 if (HIWORD(wParam) == CBN_SELCHANGE)
                     return SendMessageW(GetParent(page), message, wParam, lParam);
@@ -8980,6 +9586,9 @@ private:
         SetDlgItemTextW(cache, IDC_CACHE_CATALOG_LABEL, L"Application list");
         SetDlgItemTextW(cache, IDC_CACHE_ICONS_LABEL, L"Icons");
         SetDlgItemTextW(cache, IDC_CACHE_SCREENSHOTS_LABEL, L"Screenshots and banners");
+        SetDlgItemTextW(cache, IDC_CACHE_DISTRIBUTIONS_LABEL, L"Distributions");
+        SetDlgItemTextW(cache, IDC_CACHE_COLLECTIONS_LABEL, L"Collections");
+        SetDlgItemTextW(cache, IDC_CACHE_USERS_LABEL, L"Users");
         SetDlgItemTextW(cache, IDC_CACHE_DATABASE_GROUP, L"Database");
         SetDlgItemTextW(cache, IDC_CACHE_OPTIMIZE, L"Optimize database");
         SetDlgItemTextW(settings.pages[3], IDC_PLATFORM_AUTO, L"Detect the platform automatically");
@@ -8993,6 +9602,14 @@ private:
         SetDlgItemTextW(updates, IDC_UPDATE_AUTO, L"Check for updates at startup");
         SetDlgItemTextW(updates, IDC_UPDATE_SOURCE_LABEL, L"Update source");
         SetDlgItemTextW(updates, IDC_UPDATE_NOTE, L"Use the Tools menu to check manually.");
+        const auto search = settings.pages[6];
+        SetDlgItemTextW(search, IDC_SEARCH_APPS_GROUP, L"Applications");
+        SetDlgItemTextW(search, IDC_SEARCH_COLLECTIONS_GROUP, L"Collections");
+        SetDlgItemTextW(search, IDC_SEARCH_USERS_GROUP, L"Users");
+        SetDlgItemTextW(search, IDC_SEARCH_REVIEWS_NOTE,
+                        L"Reviews become searchable after opening the application's page in the current session.");
+        for (const auto& option : SearchOptions)
+            SetDlgItemTextW(search, option.control, option.english);
     }
 
     static void ShowSettingsPage(HWND dialog, const SettingsDialog& settings) {
@@ -9012,6 +9629,7 @@ private:
                    CacheSettingsChanged(SelectedCacheSettings(settings.pages[2]), settings.window.cacheSettings_) ||
                    PlatformSettingsChanged(settings) ||
                    SelectedUpdateSettings(settings.pages[5]) != settings.window.updateSettings_ ||
+                   SelectedSearchFields(settings.pages[6]) != settings.window.searchFields_ ||
                    ControlText(GetDlgItem(settings.pages[4], IDC_SERVER_API)) != settings.server.api ||
                    ControlText(GetDlgItem(settings.pages[4], IDC_SERVER_WEBSITE)) != settings.server.website ||
                    LanguageSettingsChanged(SelectedLanguages(settings.pages[0], settings.window.languagePreferences_),
@@ -9029,10 +9647,10 @@ private:
             SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(&settings));
             const auto tabs = GetDlgItem(dialog, IDC_SETTINGS_TABS);
             const int resources[] = {IDD_SETTINGS_LANGUAGE, IDD_SETTINGS_DISTRIBUTIONS, IDD_SETTINGS_CACHE,
-                                     IDD_SETTINGS_PLATFORMS, IDD_SETTINGS_SERVER, IDD_SETTINGS_UPDATES};
+                                     IDD_SETTINGS_PLATFORMS, IDD_SETTINGS_SERVER, IDD_SETTINGS_UPDATES, IDD_SETTINGS_SEARCH};
             const wchar_t* labels[] = {Tr(L"Язык", L"Language"), Tr(L"Дистрибуции", L"Distributions"),
                 Tr(L"Кэш", L"Cache"), Tr(L"Платформы", L"Platforms"), Tr(L"Сервер", L"Server"),
-                Tr(L"Обновления", L"Updates")};
+                Tr(L"Обновления", L"Updates"), Tr(L"Поиск", L"Search")};
             RECT pageBounds = {};
             GetClientRect(tabs, &pageBounds);
             for (int i = 0; i < static_cast<int>(ARRAYSIZE(resources)); ++i) {
@@ -9064,6 +9682,9 @@ private:
             SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(settings.window.distributionAction_), 0);
             auto& self = settings.window;
             LocalizeSettings(dialog, settings);
+            for (const auto& option : SearchOptions)
+                CheckDlgButton(settings.pages[6], option.control,
+                               self.searchFields_ & option.field ? BST_CHECKED : BST_UNCHECKED);
             self.languageSettingsPage_ = settings.pages[0];
             const auto uiLanguage = GetDlgItem(self.languageSettingsPage_, IDC_UI_LANGUAGE);
             for (const auto label : {Locale(CatalogLanguage::Russian).name, Locale(CatalogLanguage::English).name})
@@ -9076,6 +9697,9 @@ private:
             FillCacheLifetime(self.cacheSettingsPage_, IDC_CACHE_CATALOG, self.cacheSettings_.catalog);
             FillCacheLifetime(self.cacheSettingsPage_, IDC_CACHE_ICONS, self.cacheSettings_.icons);
             FillCacheLifetime(self.cacheSettingsPage_, IDC_CACHE_SCREENSHOTS, self.cacheSettings_.screenshots);
+            FillCacheLifetime(self.cacheSettingsPage_, IDC_CACHE_DISTRIBUTIONS, self.cacheSettings_.distributions);
+            FillCacheLifetime(self.cacheSettingsPage_, IDC_CACHE_COLLECTIONS, self.cacheSettings_.collections);
+            FillCacheLifetime(self.cacheSettingsPage_, IDC_CACHE_USERS, self.cacheSettings_.users);
             self.UpdateCacheOptimization();
             self.platformSettingsDialog_ = dialog;
             settings.automaticPlatforms = self.automaticPlatforms_;
@@ -9143,8 +9767,13 @@ private:
         }
         if (message != WM_COMMAND) return FALSE;
         const auto page = settings->pages[1];
-        const bool closeAfterSaving = LOWORD(wParam) == IDOK;
-        switch (LOWORD(wParam)) {
+        const auto command = LOWORD(wParam);
+        if (command >= IDC_SEARCH_APP_TITLE && command <= IDC_SEARCH_USER_APPS && HIWORD(wParam) == BN_CLICKED) {
+            UpdateSettingsApply(dialog, *settings);
+            return TRUE;
+        }
+        const bool closeAfterSaving = command == IDOK;
+        switch (command) {
         case IDC_BROWSE_FOLDER: {
             wchar_t folder[MAX_PATH] = {};
             GetDlgItemTextW(page, IDC_DOWNLOAD_FOLDER, folder, ARRAYSIZE(folder));
@@ -9177,6 +9806,9 @@ private:
         case IDC_CACHE_CATALOG:
         case IDC_CACHE_ICONS:
         case IDC_CACHE_SCREENSHOTS:
+        case IDC_CACHE_DISTRIBUTIONS:
+        case IDC_CACHE_COLLECTIONS:
+        case IDC_CACHE_USERS:
         case IDC_UPDATE_SOURCE:
         case IDC_UPDATE_AUTO:
             UpdateSettingsApply(dialog, *settings);
@@ -9314,6 +9946,21 @@ private:
                 self.updateSettings_ = updates;
                 if (checkNow) PostMessageW(self.window_, WM_COMMAND, CheckUpdatesOnStartup, 0);
             }
+            const auto searchFields = SelectedSearchFields(settings->pages[6]);
+            if (searchFields != self.searchFields_) {
+                if (!SaveDwordSetting(L"SearchFields", searchFields)) {
+                    MessageBoxW(dialog, Tr(L"Не удалось сохранить настройки поиска.", L"Could not save search settings."),
+                                L"LunaCatalog", MB_OK | MB_ICONWARNING);
+                    return TRUE;
+                }
+                self.searchFields_ = searchFields;
+                if (self.entitySearch_ != SearchKind::Apps) {
+                    const auto query = self.entityQuery_;
+                    self.ShowEntitySearch(self.entitySearch_, query, self.downloadsVisible_);
+                } else if (!self.searchQuery_.empty() && self.loadedCategory_ == 0) {
+                    self.ShowFilteredApps();
+                }
+            }
             UpdateSettingsApply(dialog, *settings);
             if (closeAfterSaving) EndDialog(dialog, IDOK);
             return TRUE;
@@ -9365,6 +10012,25 @@ private:
     }
 
     void Notify(const NMHDR& header) {
+        if (header.hwndFrom == searchToolbar_ && header.code == TBN_DROPDOWN)
+            ShowSearchMenu();
+        if (header.hwndFrom == userSearchList_) {
+            if (header.code == LVN_ITEMACTIVATE) {
+                const auto& activation = reinterpret_cast<const NMITEMACTIVATE&>(header);
+                if (activation.iItem >= 0) OpenSearchUser(activation.iItem);
+            } else if (header.code == NM_RETURN) {
+                OpenSearchUser();
+            } else if (header.code == NM_CLICK && StoreCardsView()) {
+                const auto& click = reinterpret_cast<const NMITEMACTIVATE&>(header);
+                RECT card = {};
+                if (click.iItem >= 0 && TileRect(userSearchList_, click.iItem, TilePitchHeight(), card)) {
+                    const auto action = TileAction(card);
+                    if (PtInRect(&action, click.ptAction)) OpenSearchUser(click.iItem);
+                }
+            } else if (header.code == LVN_ITEMCHANGED) {
+                UpdateCommands();
+            }
+        }
         if (header.hwndFrom == toolbar_ && header.code == TBN_DROPDOWN) {
             const auto& drop = reinterpret_cast<const NMTOOLBARW&>(header);
             if (drop.iItem == ViewMenu) ShowViewMenu();
@@ -9388,7 +10054,7 @@ private:
             InvalidateRect(pane_, nullptr, FALSE);
         if (header.hwndFrom == tree_ && header.code == TVN_SELCHANGEDW && !fillingTree_) {
             const auto& notification = reinterpret_cast<const NMTREEVIEWW&>(header);
-            SelectCategory(static_cast<int>(notification.itemNew.lParam));
+            ActivateCategoryItem(notification.itemNew.hItem);
             RECT row = {};
             if (notification.action == TVC_BYKEYBOARD &&
                 TreeView_GetItemRect(tree_, notification.itemNew.hItem, &row, FALSE)) {
@@ -9979,21 +10645,28 @@ private:
         ListView_SetColumnWidth(list, 0, client.right - GetSystemMetrics(SM_CXVSCROLL));
         EnableWindow(GetDlgItem(dialog, IDOK), FALSE);
         picker.busy = true;
-        using PickerData = std::pair<std::vector<UserCollection>, AppCollectionMembership>;
+        struct PickerData {
+            std::vector<UserCollection> collections;
+            AppCollectionMembership membership;
+            int owner = 0;
+        };
         StartAccountRead<PickerData>(
-            [app = picker.app, language = languagePreferences_.catalog](AccountSession& session, const Transfer& transfer) {
+            [app = picker.app, language = languagePreferences_.catalog, profile = accountProfileId_]
+            (AccountSession& session, const Transfer& transfer) {
                 const Store store(language);
-                auto collections = store.Collections(0, session, transfer);
+                const int owner = profile > 0 ? profile : store.CollectionOwner(session, transfer);
+                auto collections = LoadOwnerCollections(language, owner, true, false, session, transfer);
                 auto membership = store.CollectionMembership(app, session, transfer);
-                return PickerData{std::move(collections), std::move(membership)};
+                return PickerData{std::move(collections), std::move(membership), owner};
             },
             [this, dialog, list, &picker](PickerData result, const std::wstring& error) {
                 if (!IsWindow(dialog)) return;
+                if (error.empty() && accountSession_) accountProfileId_ = result.owner;
                 picker.busy = false;
-                picker.collections = std::move(result.first);
-                picker.savedIds = std::move(result.second.collectionIds);
+                picker.collections = std::move(result.collections);
+                picker.savedIds = std::move(result.membership.collectionIds);
                 for (const auto& item : picker.collections) {
-                    if (item.isSystem && result.second.liked &&
+                    if (item.isSystem && result.membership.liked &&
                         std::find(picker.savedIds.begin(), picker.savedIds.end(), item.id) == picker.savedIds.end())
                         picker.savedIds.push_back(item.id);
                 }
@@ -10050,6 +10723,7 @@ private:
                         break;
                     }
                 }
+                if (!result.applied.empty()) InvalidateCachedCollections();
                 return result;
             },
             [dialog, list, &picker](Result result, const std::wstring& error) {
@@ -10129,6 +10803,7 @@ private:
                 const Store store;
                 if (remove) store.RemoveAppLike(app, session, transfer);
                 else store.AddToCollection(app, 0, session, transfer);
+                InvalidateCachedCollections();
                 return true;
             },
             [this, generation, remove](bool, const std::wstring& error) {
@@ -10214,6 +10889,8 @@ private:
             NavigationChange navigation(*this);
             if (downloadsVisible_) {
                 Command(Downloads);
+            } else if (ShowingEntitySearch()) {
+                ShowHome();
             } else if (notificationsVisible_) {
                 CloseNotifications();
                 Layout();
@@ -10254,6 +10931,11 @@ private:
                 InvalidateRect(downloads_, nullptr, FALSE);
                 UpdateDownloadButtons();
             }
+            else if (ShowingEntitySearch()) {
+                if (entitySearch_ == SearchKind::Users) publishedSearchApps_.reset();
+                const auto query = entityQuery_;
+                ShowEntitySearch(entitySearch_, query, false, true);
+            }
             else if (notificationsVisible_) {
                 if (!notificationsError_.empty()) LoadNotificationPage();
                 else ShowNotifications();
@@ -10261,17 +10943,18 @@ private:
             else if (selectedCollection_.id) {
                 if (!collectionEditing_ || !accountJob_) ShowCollection(selectedCollection_);
             }
-            else if (collectionsVisible_) ShowCollections(collectionsOwner_);
+            else if (collectionsVisible_) ShowCollections(collectionsOwner_, true);
             else if (profileId_) ShowUserProfile(profileId_, profile_.name);
             else if (detail_) {
                 ResetAppLike();
-                LoadDetails();
+                LoadDetails(true);
             }
             else if (home_) LoadHome();
-            else LoadApps();
+            else LoadApps(true);
             break;
         case Open:
-            if (home_ && !detail_ && !downloadsVisible_) OpenHomeEntry(homeFocus_);
+            if (ShowingEntitySearch()) OpenSearchUser();
+            else if (home_ && !detail_ && !downloadsVisible_) OpenHomeEntry(homeFocus_);
             else OpenApp();
             break;
         case Install:
@@ -10357,6 +11040,16 @@ private:
     HICON windowIcon_ = nullptr, smallWindowIcon_ = nullptr;
     HWND toolbar_ = nullptr, rebar_ = nullptr;
     HWND searchLabel_ = nullptr, searchEdit_ = nullptr, searchToolbar_ = nullptr;
+    PaintBuffer catalogCardBuffer_;
+    HWND userSearchList_ = nullptr, userSearchMessage_ = nullptr;
+    HIMAGELIST userSearchImages_ = nullptr;
+    int userSearchFallback_ = -1, userSearchViewWidth_ = -1;
+    CatalogIconList userSmallIcons_, userLargeDetailsIcons_;
+    SearchKind entitySearch_ = SearchKind::Apps;
+    std::wstring entityQuery_;
+    Job* entitySearchJob_ = nullptr;
+    Job* userSearchIconJob_ = nullptr;
+    std::vector<UserSearchResult> userSearchResults_;
     HWND queueDistribution_ = nullptr;
     HWND save_ = nullptr, status_ = nullptr, tree_ = nullptr, tiles_ = nullptr;
     HWND statusProgress_ = nullptr;
@@ -10478,7 +11171,8 @@ private:
     Job* cacheMaintenanceJob_ = nullptr;
     HWND cacheSettingsPage_ = nullptr;
     CacheSettings cacheSettings_;
-    std::wstring cacheOptimizationMessage_;
+    std::wstring cacheOptimizationMessage_, cacheOptimizationProgress_;
+    std::mutex cacheOptimizationMutex_;
     bool cacheOpened_ = false;
     Job* iconBatchJob_ = nullptr;
     Job* categoryIconJob_ = nullptr;
@@ -10518,7 +11212,12 @@ private:
     std::vector<Category> categories_;
     Page<App> apps_;
     std::vector<App> catalogApps_;
+    std::unordered_set<int> legacyCategoryRefreshes_;
+    DWORD searchFields_ = DefaultSearchFields;
+    std::shared_ptr<const std::vector<std::pair<int, std::wstring>>> publishedSearchApps_;
+    std::unordered_map<int, std::wstring> searchableReviews_;
     std::wstring searchQuery_;
+    bool catalogSloganColumn_ = false;
     std::vector<Distribution> builds_, distributionBuilds_;
     bool detailNotesLoaded_ = false;
     App distributionApp_;

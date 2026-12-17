@@ -83,6 +83,12 @@ struct UserCollection {
     bool isPublic = true, isSystem = false;
     int id = 0, ownerId = 0;
     std::vector<std::wstring> mosaic;
+    std::wstring ownerName;
+};
+
+struct UserSearchResult {
+    int id;
+    std::wstring name, avatar, description;
 };
 
 struct UserProfile {
@@ -154,14 +160,17 @@ public:
     Page<AccountNotification> Notifications(int page, AccountSession& session, const Transfer& transfer) const;
     bool MarkNotificationsRead(AccountSession& session, const Transfer& transfer) const;
     UserProfile Profile(int id, const Transfer& transfer) const;
+    std::vector<UserSearchResult> SearchUsers(const std::wstring& query, const Transfer& transfer) const;
+    std::vector<UserCollection> PublicCollections(const Transfer& transfer) const;
     AppCollectionMembership CollectionMembership(int appId, AccountSession& session, const Transfer& transfer) const;
     void RemoveAppLike(int appId, AccountSession& session, const Transfer& transfer) const;
     bool IsCollectionOwner(int owner, AccountSession& session, const Transfer& transfer) const;
     void RemoveFromCollection(int collectionId, int appId, AccountSession& session, const Transfer& transfer) const;
     void AddToCollection(int appId, int collectionId, AccountSession& session, const Transfer& transfer) const;
+    int CollectionOwner(AccountSession& session, const Transfer& transfer) const;
     std::vector<UserCollection> Collections(int owner, AccountSession& session, const Transfer& transfer) const;
     std::vector<App> CollectionApps(int id, AccountSession& session, const Transfer& transfer) const;
-    AppDetails Details(int id, const Transfer& transfer) const;
+    AppDetails Details(int id, const Transfer& transfer, const std::vector<Distribution>* cached = nullptr) const;
     std::vector<Distribution> Builds(int id, const Transfer& transfer) const;
     void LoadBuildNotes(int id, std::vector<Distribution>& builds, const Transfer& transfer) const;
     static constexpr DWORD BannerLimit = 2 * 1024 * 1024;

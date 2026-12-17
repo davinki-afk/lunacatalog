@@ -1,7 +1,7 @@
 ; Compile with Inno Setup 5.6.1 Unicode to retain Windows XP support.
 ; The installer kit already contains the payload under bin\installer-files.
 #define AppName "LunaCatalog"
-#define AppVersion "1.1"
+#define AppVersion "1.2"
 #define AppPublisher "Nordy"
 #define AppExe "LunaCatalog.exe"
 #define CurlDll "libcurl.dll"
@@ -12,7 +12,7 @@
 #if !FileExists(PayloadDir + "\" + AppExe)
   #error Missing installer payload. See README.md.
 #endif
-#if !FileExists(PayloadDir + "\\" + CurlDll)
+#if !FileExists(PayloadDir + "\" + CurlDll)
   #error Missing x86 libcurl.dll in the installer payload.
 #endif
 
