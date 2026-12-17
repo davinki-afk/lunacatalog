@@ -5638,6 +5638,19 @@ private:
         return AlertTitleHeight() + block.height + DetailPadding();
     }
 
+    void DrawDescriptionAlert(HDC dc, const DetailTextBlock& block, const RECT& box) const {
+        if (!RectVisible(dc, &box)) return;
+        const auto style = DescribeAlert(block.alert);
+        const auto textColor = GetSysColor(COLOR_WINDOWTEXT);
+        const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+        SetDCBrushColor(dc, block.background);
+        FillRect(dc, &box, brush);
+        SetDCBrushColor(dc, highContrast_ ? textColor : style.border);
+        FrameRect(dc, &box, brush);
+        TextAt(dc, bold_, textColor, RECT{box.left + AlertInset(), box.top + Px(5),
+               box.right - AlertInset(), box.top + AlertTitleHeight()}, style.title);
+    }
+
     void DrawDetailText(HDC dc, const DetailTextBlock& block, int width, int height) const {
         RECT formatting = {};
         SendMessageW(block.control, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&formatting));
@@ -6667,17 +6680,8 @@ private:
             section(textSection.top, textSection.title);
             for (const auto& block : textSection.blocks) {
                 if (block.alert == DescriptionAlert::None) continue;
-                const auto style = DescribeAlert(block.alert);
                 const int top = block.top - scroll;
-                const RECT box = {padding, top, right, top + DetailBlockHeight(block)};
-                if (!RectVisible(dc, &box)) continue;
-                const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
-                SetDCBrushColor(dc, block.background);
-                FillRect(dc, &box, brush);
-                SetDCBrushColor(dc, highContrast_ ? textColor : style.border);
-                FrameRect(dc, &box, brush);
-                TextAt(dc, bold_, textColor, RECT{box.left + AlertInset(), top + Px(5),
-                       box.right - AlertInset(), top + AlertTitleHeight()}, style.title);
+                DrawDescriptionAlert(dc, block, {padding, top, right, top + DetailBlockHeight(block)});
             }
         }
 
@@ -6775,7 +6779,9 @@ private:
         return 0;
     }
 
-    void SetDetailText(DetailTextSection& section, const std::wstring& text) {
+    void SetDetailText(DetailTextSection& section, const std::wstring& text, HWND parent = nullptr) {
+        const bool interactive = !parent;
+        if (!parent) parent = detailPanel_;
         const auto content = SplitDescription(text);
         for (size_t i = content.size(); i < section.blocks.size(); ++i) {
             if (section.blocks[i].control) DestroyWindow(section.blocks[i].control);
@@ -6794,19 +6800,20 @@ private:
             if (!block.control) {
                 if (richEdit_) {
                     block.control = ControlWindow(RICHEDIT_CLASSW, L"", WS_CLIPSIBLINGS | WS_TABSTOP | ES_MULTILINE |
-                                                  ES_READONLY | ES_NOHIDESEL, 0, 0, detailPanel_);
+                                                  ES_READONLY | ES_NOHIDESEL, 0, 0, parent);
                     block.rich = block.control != nullptr;
                 }
                 if (block.rich) {
                     SendMessageW(block.control, EM_SETEVENTMASK, 0, ENM_LINK);
                 } else {
                     block.control = ControlWindow(L"EDIT", L"", WS_CLIPSIBLINGS | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE |
-                                                  ES_READONLY | ES_AUTOVSCROLL, 0, 0, detailPanel_);
+                                                  ES_READONLY | ES_AUTOVSCROLL, 0, 0, parent);
                 }
                 block.background = CLR_INVALID;
             }
             if (block.control) {
-                SetWindowSubclass(block.control, DetailChildDispatch, 1, reinterpret_cast<DWORD_PTR>(this));
+                if (interactive)
+                    SetWindowSubclass(block.control, DetailChildDispatch, 1, reinterpret_cast<DWORD_PTR>(this));
                 RenderDetailText(block, content[i].text);
             }
         }
@@ -6858,6 +6865,7 @@ private:
     struct DistributionRow {
         size_t build;
         int top = 0, notesTop = 0, bottom = 0;
+        DetailTextSection notes;
     };
 
     bool CanUseDistributionPicker() const {
@@ -6921,7 +6929,23 @@ private:
                 row.top = height;
                 height += (std::max)(Px(35), measure(DistributionVersion(build), client.right * 2 / 3) + Px(12));
                 row.notesTop = height;
-                height += (std::max)(Px(24), measure(DistributionNotes(build), client.right) + Px(10));
+                if (row.notes.blocks.empty() && build.notes.find_first_not_of(L" \t\r\n") != std::wstring::npos)
+                    SetDetailText(row.notes, build.notes, versions_);
+                int notesHeight = 0;
+                for (auto& block : row.notes.blocks) {
+                    const bool alert = block.alert != DescriptionAlert::None;
+                    block.top = notesHeight;
+                    if (block.control && block.hasText) {
+                        const int width = (std::max)(1, static_cast<int>(client.right) - 2 * Px(8) -
+                                                         (alert ? 2 * AlertInset() : 0));
+                        SetWindowPos(block.control, nullptr, 0, 0, width, Px(34),
+                                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOREDRAW);
+                        block.height = MeasureDetailText(block, width);
+                    }
+                    notesHeight += DetailBlockHeight(block);
+                }
+                if (row.notes.blocks.empty()) notesHeight = measure(DistributionNotes(build), client.right);
+                height += (std::max)(Px(24), notesHeight + Px(10));
                 row.bottom = height;
             }
             SelectObject(dc, oldFont);
@@ -6996,7 +7020,7 @@ private:
         const int saved = SaveDC(dc);
         IntersectClipRect(dc, 0, header, client.right, client.bottom);
         for (size_t i = 0; i < distributionRows_.size(); ++i) {
-            const auto& row = distributionRows_[i];
+            auto& row = distributionRows_[i];
             const int top = header + row.top - scroll, middle = header + row.notesTop - scroll;
             const int bottom = header + row.bottom - scroll;
             if (bottom <= header) continue;
@@ -7011,7 +7035,30 @@ private:
             const auto rowText = solidSelection ? GetSysColor(COLOR_HIGHLIGHTTEXT) : textColor;
             cell({columns[0], top, columns[1], middle}, DistributionVersion(build), font_, rowText, true);
             cell({columns[1], top, columns[2], middle}, CatalogDate(build.published), font_, rowText, false);
-            cell({0, middle, client.right, bottom}, DistributionNotes(build), font_, textColor, true);
+            if (row.notes.blocks.empty()) {
+                cell({0, middle, client.right, bottom}, DistributionNotes(build), font_, textColor, true);
+            }
+            for (auto& block : row.notes.blocks) {
+                const int y = middle + Px(5) + block.top;
+                const RECT box = {Px(8), y, client.right - Px(8), y + DetailBlockHeight(block)};
+                if (!RectVisible(dc, &box)) continue;
+                const bool alert = block.alert != DescriptionAlert::None;
+                const auto background = alert && !highContrast_ ? DescribeAlert(block.alert).background : surface;
+                if (block.background != background) {
+                    block.background = background;
+                    if (block.rich) SendMessageW(block.control, EM_SETBKGNDCOLOR, 0, background);
+                }
+                if (alert) DrawDescriptionAlert(dc, block, box);
+                if (!block.control || !block.hasText) continue;
+                const int inset = alert ? AlertInset() : 0;
+                const int textTop = y + (alert ? AlertTitleHeight() : 0);
+                const int textDc = SaveDC(dc);
+                if (!textDc) continue;
+                IntersectClipRect(dc, box.left + inset, textTop, box.right - inset, textTop + block.height);
+                OffsetViewportOrgEx(dc, box.left + inset, textTop, nullptr);
+                DrawDetailText(dc, block, box.right - box.left - 2 * inset, block.height);
+                RestoreDC(dc, textDc);
+            }
             rule({columns[1], top, columns[1] + 1, middle});
             rule({0, middle - 1, client.right, middle});
             rule({0, bottom - 1, client.right, bottom});
@@ -7242,12 +7289,20 @@ private:
 
     void FillDistributions() {
         if (!versions_) return;
+        for (const auto& row : distributionRows_) {
+            for (const auto& block : row.notes.blocks) {
+                if (block.control) DestroyWindow(block.control);
+            }
+        }
         distributionRows_.clear();
         distributionSelection_ = -1;
-        for (size_t i = 0; i < PickerBuilds().size(); ++i) distributionRows_.push_back({i});
-        const auto available = std::find_if(PickerBuilds().begin(), PickerBuilds().end(),
+        const auto& builds = PickerBuilds();
+        distributionRows_.reserve(builds.size());
+        for (size_t i = 0; i < builds.size(); ++i)
+            distributionRows_.push_back({i, 0, 0, 0, {}});
+        const auto available = std::find_if(builds.begin(), builds.end(),
             [](const Distribution& build) { return !build.url.empty(); });
-        SortDistributions(available == PickerBuilds().end() ? nullptr : &*available);
+        SortDistributions(available == builds.end() ? nullptr : &*available);
         UpdateCommands();
     }
 
