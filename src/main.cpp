@@ -2323,16 +2323,29 @@ private:
         paneLayoutHeight_ = page;
     }
 
+    int ActivePaneCategory() const {
+        return !home_ && !detail_ && !downloadsVisible_ && searchQuery_.empty() ? categoryId_ : -1;
+    }
+
+    int ActivePaneAccountCommand() const {
+        if (!accountSession_ || !ShowingDetails()) return 0;
+        if (notificationsVisible_) return Notifications;
+        if (collectionsVisible_)
+            return ShowingCollectionOverview() && !collectionsOwner_ ? Collections : 0;
+        return profileId_ && profileId_ == accountProfileId_ ? MyProfile : 0;
+    }
+
     void InvalidatePaneSections(bool changedText) const {
         const auto account = AccountGroup();
-        if (!EqualRect(&account, &paintedAccount_)) {
+        if (!EqualRect(&account, &paintedAccount_) || ActivePaneAccountCommand() != paintedAccountCommand_) {
             RECT dirty = {};
             if (UnionRect(&dirty, &account, &paintedAccount_)) InvalidateRect(pane_, &dirty, FALSE);
         }
         const auto category = CategoryGroup();
         const auto details = DetailsGroup();
         RECT dirty = {};
-        if (!EqualRect(&category, &paintedCategory_) || PaneOpacity(categorySlide_) != categoryOpacity_ ||
+        if (!EqualRect(&category, &paintedCategory_) || ActivePaneCategory() != paintedCategoryId_ ||
+            PaneOpacity(categorySlide_) != categoryOpacity_ ||
             categoryAnimating_ != (categorySlide_.duration != 0)) {
             if (UnionRect(&dirty, &category, &paintedCategory_))
                 InvalidateRect(pane_, &dirty, FALSE);
@@ -2346,6 +2359,8 @@ private:
     void SavePaneSections() {
         paintedAccount_ = AccountGroup();
         paintedCategory_ = CategoryGroup();
+        paintedCategoryId_ = ActivePaneCategory();
+        paintedAccountCommand_ = ActivePaneAccountCommand();
         paintedDetails_ = DetailsGroup();
         categoryOpacity_ = PaneOpacity(categorySlide_);
         detailOpacity_ = PaneOpacity(detailSlide_);
@@ -2817,7 +2832,9 @@ private:
 
     void DrawTreeRows(HWND tree, HDC dc, const RECT& client, HDC update = nullptr) {
         SetBkMode(dc, TRANSPARENT);
-        const auto hovered = tree == accountTree_ ? hotAccountItem_ : hotCategory_;
+        const bool account = tree == accountTree_;
+        const auto hovered = account ? hotAccountItem_ : hotCategory_;
+        const auto active = account ? ActivePaneAccountCommand() : ActivePaneCategory();
         const auto current = TreeView_GetSelection(tree);
         int iconWidth = 0, iconHeight = 0;
         ImageList_GetIconSize(folderImages_, &iconWidth, &iconHeight);
@@ -2845,8 +2862,9 @@ private:
             else
                 ImageList_Draw(folderImages_, image, dc, iconX, iconY, ILD_TRANSPARENT);
             const RECT text = {label.left, label.top, client.right - Px(2), label.bottom};
-            const auto normalFont = selected ? bold_ : font_;
-            const auto hotFont = selected ? boldUnderline_ : underline_;
+            const bool activePage = content.lParam == active;
+            const auto normalFont = activePage ? bold_ : font_;
+            const auto hotFont = activePage ? boldUnderline_ : underline_;
             TextAt(dc, hot && hotFont ? hotFont : normalFont, PaneLinkColor(hot), text, name);
         }
     }
@@ -5297,6 +5315,7 @@ private:
                     accountSession_ = std::move(result.session);
                     if (!result.saved) accountRestoreError_ = AccountSaveError();
                     if (!accountSession_) {
+                        accountProfileId_ = 0;
                         accountName_.clear();
                         ownReviews_.clear();
                         ResetReviewEditor();
@@ -9567,6 +9586,7 @@ private:
             [this, dialog](Result result, const std::wstring& error) {
                 if (error.empty()) {
                     accountSession_ = std::move(result.session);
+                    accountProfileId_ = 0;
                     accountName_ = std::move(result.name);
                     ResetReviewEditor();
                 }
@@ -9616,6 +9636,7 @@ private:
                 using State = LoginResult::State;
                 if (error.empty() && result.state == State::SignedIn) {
                     accountSession_ = std::move(result.session);
+                    accountProfileId_ = 0;
                     accountName_ = username;
                     ResetReviewEditor();
                     accountRestoreError_ = saved ? L"" : AccountSaveError();
@@ -9688,6 +9709,7 @@ private:
                     collectionFromOverview_ = false;
                     BackFromCollections();
                 }
+                accountProfileId_ = 0;
                 accountName_.clear();
                 accountRestoreError_.clear();
                 ownReviews_.clear();
@@ -9814,6 +9836,7 @@ private:
                     accountSession_ = std::move(result.session);
                     if (!result.saved) accountRestoreError_ = AccountSaveError();
                     if (!accountSession_) {
+                        accountProfileId_ = 0;
                         accountName_.clear();
                         ownReviews_.clear();
                         ResetReviewEditor();
@@ -10087,7 +10110,10 @@ private:
             },
             [this](int id, const std::wstring& error) {
                 if (!error.empty()) Status(error);
-                else if (id > 0) ShowUserProfile(id, accountName_);
+                else if (id > 0) {
+                    accountProfileId_ = id;
+                    ShowUserProfile(id, accountName_);
+                }
             });
     }
 
@@ -10345,6 +10371,7 @@ private:
     std::wstring reviewMessage_;
     size_t nextScreenshot_ = 0;
     bool paintedApplication_ = false;
+    int paintedCategoryId_ = -1, paintedAccountCommand_ = 0;
     HFONT font_ = nullptr, bold_ = nullptr, titleFont_ = nullptr;
     HFONT notificationFont_ = nullptr;
     HFONT underline_ = nullptr, boldUnderline_ = nullptr, ratingFont_ = nullptr;
@@ -10391,6 +10418,7 @@ private:
     PaintBuffer accountHeaderBuffer_;
     AccountSession accountSession_;
     std::wstring accountName_, accountRestoreError_;
+    int accountProfileId_ = 0;
     std::unordered_map<int, Review> ownReviews_;
     Job* platformJob_ = nullptr;
     HWND platformSettingsDialog_ = nullptr, serverSettingsPage_ = nullptr;
