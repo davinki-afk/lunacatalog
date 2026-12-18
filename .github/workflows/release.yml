@@ -2,9 +2,25 @@ name: Build LunaCatalog release
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing release tag to build and upload (e.g. v1.4). Leave empty for a test build.'
+        type: string
+        required: false
+        default: ''
   push:
     tags:
       - 'v*'
+      - '[0-9]*'
+  release:
+    types: [published]
+
+concurrency:
+  group: lunacatalog-release-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.release_tag || (github.event_name != 'workflow_dispatch' && github.ref_name) || '' }}
 
 permissions:
   contents: read
@@ -15,6 +31,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
       - name: Install build tools
         run: |
           sudo apt-get update
@@ -37,8 +55,8 @@ jobs:
       - name: Package the portable ZIP and installer kit
         run: |
           args=()
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            args+=(--tag "$GITHUB_REF_NAME")
+          if [[ -n "$RELEASE_TAG" ]]; then
+            args+=(--tag "v${RELEASE_TAG#v}")
           fi
           python3 scripts/package-release.py "${args[@]}"
       - name: Check Windows XP binary targets
@@ -108,7 +126,7 @@ jobs:
   publish:
     name: Publish GitHub release
     needs: [build, installer]
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: github.event_name != 'workflow_dispatch' || inputs.release_tag != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -130,8 +148,8 @@ jobs:
             dist/LunaCatalog-XP-x86-installer-kit.zip
             dist/LunaCatalog-XP-x86-Setup.exe
           )
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --title "LunaCatalog ${GITHUB_REF_NAME#v}" --generate-notes
+            gh release create "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --title "LunaCatalog ${RELEASE_TAG#v}" --generate-notes
           fi

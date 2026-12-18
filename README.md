@@ -43,7 +43,7 @@ git tag v1.5
 git push origin v1.5
 ```
 
-The tag starts the same build and publishes the three files to GitHub Releases after both build jobs succeed. The tag must match the EXE and installer versions.
+Pushing the tag or publishing a release in the GitHub interface starts the build and uploads all three files after both jobs succeed. For an existing release that did not start a build, open **Run workflow** on the default branch and enter its existing tag (for example, `v1.4`) in the `release_tag` field. Leaving that field empty runs a test build and saves artifacts only. The tag must match the EXE and installer versions.
 
 To create the two archives locally, build the executable and CHM files, place a current `cacert.pem` in `bin/`, then run `python3 scripts/package-release.py`. The script stages the bundled XP libcurl runtime and generates the portable ZIP and installer kit.
 
