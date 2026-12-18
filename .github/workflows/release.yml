@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Existing release tag to build and upload (e.g. v1.4). Leave empty for a test build.'
+        description: 'Version to build and publish (e.g. 1.5 or v1.5.2). Leave empty for a test build.'
         type: string
         required: false
         default: ''
@@ -32,7 +32,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
+          ref: ${{ github.sha }}
+      - name: Set release version
+        if: env.RELEASE_TAG != ''
+        run: python3 scripts/set-release-version.py "$RELEASE_TAG"
       - name: Install build tools
         run: |
           sudo apt-get update
@@ -44,6 +47,7 @@ jobs:
         run: python3 scripts/build-help.py
       - name: Compile LunaCatalog
         run: |
+          make clean
           make -j"$(nproc)" CC=i686-w64-mingw32-gcc-posix CXX=i686-w64-mingw32-g++-posix CURL_INCLUDE="$RUNNER_TEMP/curl-8.20.0/include"
       - name: Download current Mozilla CA bundle
         run: |
@@ -151,5 +155,5 @@ jobs:
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --title "LunaCatalog ${RELEASE_TAG#v}" --generate-notes
+            gh release create "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LunaCatalog ${RELEASE_TAG#v}" --generate-notes
           fi

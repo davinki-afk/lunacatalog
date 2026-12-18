@@ -24,7 +24,7 @@ INSTALLER_FILES = (
 
 def release_version():
     header = (ROOT / "res/version.h").read_text(encoding="utf-8")
-    match = re.search(r'^#define LUNACATALOG_VERSION_ASCII "(\d+\.\d+)"$', header, re.M)
+    match = re.search(r'^#define LUNACATALOG_VERSION_ASCII "([0-9]+(?:\.[0-9]+){0,3})"$', header, re.M)
     if not match:
         raise ValueError("Invalid version in res/version.h")
     version = match.group(1)

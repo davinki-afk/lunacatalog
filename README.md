@@ -36,14 +36,9 @@ Use **Settings → Updates** to choose LunaStore or GitHub and enable startup ch
 
 The [release workflow](.github/workflows/release.yml) builds the x86 client, recompiles both CHM help files, downloads and verifies the current Mozilla CA bundle, creates both ZIP archives and compiles the installer with Inno Setup 5.6.1 Unicode. It uses the repository's existing [XP libcurl runtime](third_party/curl/xp-runtime-8.20.0.zip), including its license notices and compatibility patches.
 
-For a test build, open **Actions → Build LunaCatalog release → Run workflow**. The ZIP archives and installer appear as workflow artifacts. For a public release, update the version in the source files and installer script, commit the changes, and push a matching tag, for example:
+Open **Actions → Build LunaCatalog release → Run workflow**, select the branch to build, and enter the desired version in `release_tag` (for example, `1.5` or `v1.5.2`). The workflow sets the version in the EXE, application manifest and installer, and publishes both ZIP archives and the installer. Versions may contain one to four numeric components (0–65535 each). The tag uses exactly the entered value. If it does not exist, GitHub creates it at the commit that was built. If the release already exists, its build files are updated using the selected branch. Leaving `release_tag` empty builds the source version and saves artifacts only.
 
-```bash
-git tag v1.5
-git push origin v1.5
-```
-
-Pushing the tag or publishing a release in the GitHub interface starts the build and uploads all three files after both jobs succeed. For an existing release that did not start a build, open **Run workflow** on the default branch and enter its existing tag (for example, `v1.4`) in the `release_tag` field. Leaving that field empty runs a test build and saves artifacts only. The tag must match the EXE and installer versions.
+Pushing a numeric tag or publishing a release with a numeric tag in the GitHub interface also starts a build from that tag’s commit, using its version.
 
 To create the two archives locally, build the executable and CHM files, place a current `cacert.pem` in `bin/`, then run `python3 scripts/package-release.py`. The script stages the bundled XP libcurl runtime and generates the portable ZIP and installer kit.
 
