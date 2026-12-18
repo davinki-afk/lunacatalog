@@ -10104,6 +10104,113 @@ private:
                        button.left, button.bottom, 0, window_, nullptr);
     }
 
+    void LayoutLoginDialog(HWND dialog) const {
+        RECT client = {}, window = {};
+        GetClientRect(dialog, &client);
+        GetWindowRect(dialog, &window);
+        SetWindowPos(dialog, nullptr, 0, 0,
+                     window.right - window.left - client.right + Px(230),
+                     window.bottom - window.top - client.bottom + Px(194),
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+
+        const auto place = [&](int id, int x, int y, int width, int height) {
+            SetWindowPos(GetDlgItem(dialog, id), nullptr, Px(x), Px(y), Px(width), Px(height),
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        };
+        place(IDC_ACCOUNT_LOGIN_HEADER, 0, 0, 230, 75);
+        place(IDC_ACCOUNT_USERNAME_LABEL, 8, 88, 110, 16);
+        place(IDC_ACCOUNT_PASSWORD_LABEL, 8, 113, 110, 16);
+        place(IDC_ACCOUNT_CODE_LABEL, 8, 138, 110, 16);
+        place(IDC_ACCOUNT_USERNAME, 120, 84, 102, 21);
+        place(IDC_ACCOUNT_PASSWORD, 120, 109, 102, 21);
+        place(IDC_ACCOUNT_CODE, 120, 134, 62, 21);
+        place(IDC_ACCOUNT_STATUS, 8, 158, 214, 1);
+        place(IDOK, 68, 164, 74, 22);
+        place(IDCANCEL, 148, 164, 74, 22);
+    }
+
+    void DrawLoginHeader(HWND dialog, HDC dc, const RECT& bounds) {
+        FillRect(dc, &bounds, GetSysColorBrush(COLOR_ACTIVECAPTION));
+        const auto resource = FindResourceW(instance_, MAKEINTRESOURCEW(IDR_ACCOUNT_LOGIN_BANNER), RT_RCDATA);
+        if (resource) {
+            const auto loaded = LoadResource(instance_, resource);
+            if (const auto* bytes = static_cast<const char*>(LockResource(loaded))) {
+                const auto bitmap = PictureBitmap(std::string(bytes, SizeofResource(instance_, resource)),
+                                                  bounds.right - bounds.left, bounds.bottom - bounds.top);
+                if (bitmap) {
+                    PaintBitmap(dc, bitmap, bounds);
+                    DeleteObject(bitmap);
+                }
+            }
+        }
+
+        const auto dialogFont = reinterpret_cast<HFONT>(SendMessageW(dialog, WM_GETFONT, 0, 0));
+        LOGFONTW face = {};
+        GetObjectW(dialogFont ? dialogFont : GetStockObject(DEFAULT_GUI_FONT), sizeof(face), &face);
+        face.lfHeight = -Px(12);
+        face.lfWeight = FW_NORMAL;
+        const auto subtitleFont = CreateFontIndirectW(&face);
+        face.lfHeight = -Px(22);
+        face.lfWeight = FW_BOLD;
+        const auto titleFont = CreateFontIndirectW(&face);
+        const RECT subtitle = {bounds.left + Px(12), bounds.top + Px(15),
+                               bounds.left + Px(136), bounds.top + Px(31)};
+        const RECT title = {subtitle.left, subtitle.bottom, subtitle.right, bounds.top + Px(58)};
+        const auto previousMode = SetBkMode(dc, TRANSPARENT);
+        const auto drawLabel = [&](HFONT font, RECT area, const wchar_t* label) {
+            RECT shadow = area;
+            OffsetRect(&shadow, Px(1), Px(1));
+            TextAt(dc, font ? font : dialogFont, RGB(44, 37, 68), shadow, label);
+            TextAt(dc, font ? font : dialogFont, RGB(255, 255, 255), area, label);
+        };
+        drawLabel(subtitleFont, subtitle, Tr(L"Вход в", L"Login to"));
+        drawLabel(titleFont, title, L"LunaStore");
+        SetBkMode(dc, previousMode);
+        if (subtitleFont) DeleteObject(subtitleFont);
+        if (titleFont) DeleteObject(titleFont);
+    }
+
+    static void SetLoginStatus(HWND dialog, const wchar_t* message) {
+        const auto status = GetDlgItem(dialog, IDC_ACCOUNT_STATUS);
+        RECT bounds = {};
+        GetWindowRect(status, &bounds);
+        MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT*>(&bounds), 2);
+
+        // Grow the dialog only when a status message needs space.
+        RECT text = {0, 0, bounds.right - bounds.left, 0};
+        if (*message) {
+            const auto dc = GetDC(status);
+            if (dc) {
+                const auto font = reinterpret_cast<HFONT>(SendMessageW(status, WM_GETFONT, 0, 0));
+                const auto previous = font ? SelectObject(dc, font) : nullptr;
+                DrawTextW(dc, message, -1, &text, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+                if (previous && previous != HGDI_ERROR) SelectObject(dc, previous);
+                ReleaseDC(status, dc);
+            }
+        }
+        const int height = (std::max)(1L, text.bottom - text.top);
+        const int change = height - (bounds.bottom - bounds.top);
+        if (change) {
+            for (const int id : {IDOK, IDCANCEL}) {
+                const auto button = GetDlgItem(dialog, id);
+                RECT buttonBounds = {};
+                GetWindowRect(button, &buttonBounds);
+                MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT*>(&buttonBounds), 2);
+                SetWindowPos(button, nullptr, buttonBounds.left, buttonBounds.top + change, 0, 0,
+                             SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+            }
+            RECT windowBounds = {};
+            GetWindowRect(dialog, &windowBounds);
+            SetWindowPos(dialog, nullptr, 0, 0, windowBounds.right - windowBounds.left,
+                         windowBounds.bottom - windowBounds.top + change,
+                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE);
+            SetWindowPos(status, nullptr, 0, 0, bounds.right - bounds.left, height,
+                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE);
+        }
+        SetWindowTextW(status, message);
+        ShowWindow(status, *message ? SW_SHOWNA : SW_HIDE);
+    }
+
     void DrawAccountHeader(HWND dialog, HDC dc, const RECT& bounds) {
         const auto target = accountHeaderBuffer_.Begin(dc, bounds);
         DrawCatalogBanner(target, bounds);
@@ -10207,11 +10314,18 @@ private:
                 SendDlgItemMessageW(dialog, IDC_ACCOUNT_USERNAME, EM_SETLIMITTEXT, 256, 0);
                 SendDlgItemMessageW(dialog, IDC_ACCOUNT_PASSWORD, EM_SETLIMITTEXT, 1024, 0);
                 SendDlgItemMessageW(dialog, IDC_ACCOUNT_CODE, EM_SETLIMITTEXT, 6, 0);
+                self.LayoutLoginDialog(dialog);
+                ShowWindow(GetDlgItem(dialog, IDC_ACCOUNT_STATUS), SW_HIDE);
             }
             return TRUE;
         }
         auto* self = reinterpret_cast<Window*>(GetWindowLongPtrW(dialog, DWLP_USER));
         if (!self) return FALSE;
+        if (message == WM_DRAWITEM && wParam == IDC_ACCOUNT_LOGIN_HEADER) {
+            const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+            self->DrawLoginHeader(dialog, item.hDC, item.rcItem);
+            return TRUE;
+        }
         if (message == WM_DRAWITEM && wParam == IDC_ACCOUNT_HEADER) {
             const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
             self->DrawAccountHeader(dialog, item.hDC, item.rcItem);
@@ -10319,20 +10433,18 @@ private:
         auto password = ControlText(GetDlgItem(dialog, IDC_ACCOUNT_PASSWORD));
         auto code = ControlText(GetDlgItem(dialog, IDC_ACCOUNT_CODE));
         if (username.empty() || password.empty()) {
-            SetDlgItemTextW(dialog, IDC_ACCOUNT_STATUS,
-                            Tr(L"Введите имя пользователя и пароль.", L"Enter your username and password."));
+            SetLoginStatus(dialog, Tr(L"Введите имя пользователя и пароль.", L"Enter your username and password."));
             SetFocus(GetDlgItem(dialog, username.empty() ? IDC_ACCOUNT_USERNAME : IDC_ACCOUNT_PASSWORD));
             return;
         }
         if (!code.empty() && (code.size() != 6 || code.find_first_not_of(L"0123456789") != std::wstring::npos)) {
-            SetDlgItemTextW(dialog, IDC_ACCOUNT_STATUS,
-                            Tr(L"Код должен состоять из шести цифр.", L"Enter a six-digit code."));
+            SetLoginStatus(dialog, Tr(L"Код должен состоять из шести цифр.", L"Enter a six-digit code."));
             SetFocus(GetDlgItem(dialog, IDC_ACCOUNT_CODE));
             return;
         }
 
         SetAccountBusy(dialog, true);
-        SetDlgItemTextW(dialog, IDC_ACCOUNT_STATUS, Tr(L"Вход в аккаунт…", L"Signing in…"));
+        SetLoginStatus(dialog, Tr(L"Вход в аккаунт…", L"Signing in…"));
         using Attempt = std::pair<LoginResult, bool>;
         Start<Attempt>(accountJob_,
             [username, password = std::move(password), code = std::move(code)](const Transfer& transfer) {
@@ -10380,7 +10492,7 @@ private:
                         break;
                     }
                 }
-                SetDlgItemTextW(dialog, IDC_ACCOUNT_STATUS, message);
+                SetLoginStatus(dialog, message);
                 const auto edit = GetDlgItem(dialog, focus);
                 SetFocus(edit);
                 SendMessageW(edit, EM_SETSEL, 0, -1);
