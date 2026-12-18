@@ -1,0 +1,30 @@
+[OPTIONS]
+Compatibility=1.1 or later
+Compiled file=../LunaCatalog-ru.chm
+Contents file=contents.hhc
+Default topic=lunastore.html
+Display compile progress=No
+Full-text search=Yes
+Language=0x419 Russian
+Title=LunaCatalog
+
+[FILES]
+lunastore.html
+lunacatalog.html
+catalog.html
+categories.html
+app-list.html
+search-apps.html
+users.html
+collections.html
+account.html
+settings.html
+language.html
+distributions.html
+cache.html
+platforms.html
+server.html
+updates.html
+search-settings.html
+troubleshooting.html
+style.css

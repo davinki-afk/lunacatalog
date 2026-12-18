@@ -1,0 +1,30 @@
+<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML//EN">
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>
+<ul>
+<li><object type="text/sitemap"><param name="Name" value="About the projects"></object>
+<ul>
+<li><object type="text/sitemap"><param name="Name" value="What is LunaStore?"><param name="Local" value="lunastore.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="What is LunaCatalog?"><param name="Local" value="lunacatalog.html"></object>
+</ul>
+<li><object type="text/sitemap"><param name="Name" value="Catalog and applications"><param name="Local" value="catalog.html"></object>
+<ul>
+<li><object type="text/sitemap"><param name="Name" value="Categories"><param name="Local" value="categories.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Application list"><param name="Local" value="app-list.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Searching applications"><param name="Local" value="search-apps.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Users"><param name="Local" value="users.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Collections"><param name="Local" value="collections.html"></object>
+</ul>
+<li><object type="text/sitemap"><param name="Name" value="Account"><param name="Local" value="account.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Settings"><param name="Local" value="settings.html"></object>
+<ul>
+<li><object type="text/sitemap"><param name="Name" value="Language"><param name="Local" value="language.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Distributions"><param name="Local" value="distributions.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Cache"><param name="Local" value="cache.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Platforms"><param name="Local" value="platforms.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Server"><param name="Local" value="server.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Updates"><param name="Local" value="updates.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Search"><param name="Local" value="search-settings.html"></object>
+</ul>
+<li><object type="text/sitemap"><param name="Name" value="Troubleshooting"><param name="Local" value="troubleshooting.html"></object>
+</ul>
+</body></html>

@@ -47,6 +47,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#PayloadDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\{#CurlDll}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\LunaCatalog-ru.chm"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\LunaCatalog-en.chm"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\legal\*"; DestDir: "{app}\legal"; Flags: ignoreversion recursesubdirs
 Source: "{#PayloadDir}\patch\*"; DestDir: "{app}\patch"; Flags: ignoreversion recursesubdirs

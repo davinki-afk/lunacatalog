@@ -4,6 +4,8 @@ LunaCatalog — нативный клиент [LunaStore](https://lunastore.app/
 
 Распакуйте ZIP целиком и запустите `LunaCatalog.exe`. Рядом с ним должна лежать комплектная 32-битная `libcurl.dll`. HTTPS использует системное хранилище сертификатов Windows.
 
+Встроенная справка открывается через **Справка → Содержание справки** или клавишей **F1**. Рядом с EXE должны находиться файлы `LunaCatalog-ru.chm` и `LunaCatalog-en.chm`.
+
 ## Возможности
 
 - Главная страница с подборками, категории, поиск по названию и фильтрация по платформе. В меню «Вид» доступны иконки, список, два вида таблицы, плитки Проводника и карточки LunaStore.
@@ -57,7 +59,7 @@ make -j4 CURL_INCLUDE=/path/to/curl-8.20.0/include
 
 Makefile собирает только клиент. Для запуска нужна 32-битная **libcurl 8.6 или новее с OpenSSL**, поддержкой Windows XP SP3 и системных корневых сертификатов. Проще всего взять DLL из комплекта LunaCatalog для XP. Для выпуска проверьте импорты EXE и DLL и запустите обе части на Windows XP SP3, проверив подключение к каталогу по HTTPS.
 
-Для сборки установщика подготовьте актуальные EXE, DLL, `README.md`, `legal/` и `patch/` в `bin/installer-files/` и откройте [LunaCatalog.iss](installer/LunaCatalog.iss) в **Inno Setup 5.6.1 Unicode**. Если `ISCC.exe` доступен в `PATH`, выполните `ISCC.exe installer\LunaCatalog.iss` из корня проекта. Установщик появится в `bin\LunaCatalog-XP-x86-Setup.exe`.
+Для сборки установщика подготовьте актуальные EXE, DLL, оба файла справки CHM из `bin/`, `README.md`, `legal/` и `patch/` в `bin/installer-files/` и откройте [LunaCatalog.iss](installer/LunaCatalog.iss) в **Inno Setup 5.6.1 Unicode**. Если `ISCC.exe` доступен в `PATH`, выполните `ISCC.exe installer\LunaCatalog.iss` из корня проекта. Установщик появится в `bin\LunaCatalog-XP-x86-Setup.exe`.
 
 ## Технологии и ресурсы
 

@@ -8,6 +8,8 @@ LunaCatalog is a native desktop client for [LunaStore](https://lunastore.app/). 
 
 Extract the complete portable ZIP to a folder and run `LunaCatalog.exe`. Keep the supplied **32-bit `libcurl.dll`** next to the executable. For a regular installation, use the Windows installer built from the included Inno Setup script.
 
+Open **Help → Help contents** or press **F1** for the built-in Windows HTML Help guide. Keep both `LunaCatalog-ru.chm` and `LunaCatalog-en.chm` next to the executable.
+
 HTTPS uses the Windows certificate stores. The computer needs a correct date and time and trusted roots for the LunaStore instance and its media and download hosts. The client loads libcurl directly and needs no separate curl executable or CA bundle.
 
 ## Features
@@ -87,7 +89,7 @@ When preparing an XP release, inspect the imports of **both** binaries and run t
 
 Use **Inno Setup 5.6.1 Unicode**, the version expected by [LunaCatalog.iss](installer/LunaCatalog.iss). Extract the installer kit, or stage the following under `bin/installer-files/` in the source tree:
 
-- The freshly built `LunaCatalog.exe`, the matching `libcurl.dll`, and `README.md`.
+- The freshly built `LunaCatalog.exe`, the matching `libcurl.dll`, both `LunaCatalog-ru.chm` and `LunaCatalog-en.chm` from `bin/`, and `README.md`.
 - The `legal/` and `patch/` directories from the matching release payload.
 
 Open `installer\LunaCatalog.iss` in the Inno Setup compiler, or run this from the project directory with `ISCC.exe` on your `PATH`:

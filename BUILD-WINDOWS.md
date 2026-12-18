@@ -34,6 +34,16 @@ The [full build script](scripts/build-windows.ps1) uses the [bundled curl source
 
 The script compiles the vendored libraries and the Windows resources and writes `bin\LunaCatalog.exe`. Pass `-CurlDll 'C:\path\to\libcurl.dll'` to copy a runtime DLL alongside the EXE in the same step. For XP testing, use the x86 DLL from the LunaCatalog XP release and verify the resulting EXE on XP SP3. If your toolchain needs explicit selection of system MSVCRT and supplies `libmsvcrt-os.a`, pass `-SystemMsvcrt`.
 
+## Rebuild the help files
+
+The client build copies the bundled Russian and English CHM files from `help/` to `bin/`. After editing the HTML topics or contents, use Python 3 and the Free Pascal CHM compiler (`chmcmd`) to regenerate them:
+
+```powershell
+python scripts/build-help.py
+```
+
+Run the client build again to copy the rebuilt help files alongside the executable.
+
 ## Build libcurl, OpenSSL, and zlib for current Windows
 
 This recipe targets **current Windows x86**. The official XP release uses a patched dependency stack. See the [XP compatibility section](README.md#libcurl-and-windows-xp-compatibility) for the release DLL, versions, and patch provenance.

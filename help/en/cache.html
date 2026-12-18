@@ -1,0 +1,15 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html lang="en">
+<head><meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Cache</title>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<h1>Cache</h1>
+<p>The cache stores previously retrieved information and images in local databases. It reduces repeated downloads and makes some catalog data available during network outages.</p>
+<h2>Cache retention</h2><p>For each data type, choose Clear on exit, 1 day, 1 week, 30 days or Forever. Session-only data is removed on exit, and expired data is periodically cleaned up.</p>
+<table border="1" cellspacing="0" cellpadding="5"><tr><th>Data type</th><th>Default</th></tr><tr><td>Application list</td><td>Forever</td></tr><tr><td>Icons</td><td>Forever</td></tr><tr><td>Screenshots and banners</td><td>Forever</td></tr><tr><td>Distributions (version lists)</td><td>1 day</td></tr><tr><td>Collections</td><td>1 week</td></tr><tr><td>Users</td><td>1 day</td></tr></table>
+<h2>Database optimization</h2><p>Optimize database removes expired cached data and compacts the SQLite databases, including the download history database. Download history entries are retained. Wait for the completion message.</p>
+<p>Longer retention is useful for offline browsing. Shorter image retention can save disk space. Downloaded distribution files are kept in the downloads folder.</p>
+</body>
+</html>

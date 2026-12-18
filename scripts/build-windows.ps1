@@ -105,6 +105,7 @@ if (-not (Test-Path -LiteralPath $curlDll -PathType Leaf) -or -not $sslDll -or -
 & (Join-Path $PSScriptRoot 'build-windows-client.ps1') -ToolchainBin $toolchain `
     -CurlInclude (Join-Path $curlPrefix 'include') -Jobs $Jobs -SystemMsvcrt:$SystemMsvcrt
 Copy-Item -LiteralPath @((Join-Path $root 'bin\LunaCatalog.exe'), $curlDll, $sslDll.FullName, $cryptoDll.FullName) -Destination $runtime -Force
+Copy-Item -LiteralPath @((Join-Path $root 'bin\LunaCatalog-ru.chm'), (Join-Path $root 'bin\LunaCatalog-en.chm')) -Destination $runtime -Force
 $legal = Join-Path $runtime 'legal'
 New-Item -ItemType Directory -Force -Path $legal | Out-Null
 Copy-Item -LiteralPath (Join-Path $curlSource 'COPYING') -Destination (Join-Path $legal 'curl.COPYING.txt') -Force

@@ -18,6 +18,7 @@
 #include <gdiplus.h>
 #include <process.h>
 #include <shlobj.h>
+#include <htmlhelp.h>
 
 #include "../res/version.h"
 
@@ -38,7 +39,7 @@ using namespace luna;
 
 enum Control {
     Back = 100, Refresh, Open, Save, CancelDownload, Exit,
-    Categories, Tiles, Builds, ToggleCategories, ExplorerTiles, StoreCards, ViewMenu, Up, Forward, Home, Downloads, DownloadList, DownloadStop, DownloadRetry, DownloadFolder, Install, DeveloperSite, About, Settings, DownloadHistoryMenu, DownloadHistoryRemove, DownloadHistoryClear, QueueDistribution, DownloadStart, AddToDownloads, DownloadPause, CatalogSearch, RunCatalogSearch, CatalogIcons, CatalogList, CatalogDetails, CatalogDetailsLarge, CopyAppLink, Account, ReviewStars, ReviewTextEdit, ReviewSave, ReviewDelete, ReviewSignIn, MyProfile, Notifications, Collections, AddDefaultCollection, PickCollections, CheckUpdates, CheckUpdatesOnStartup, OpenInLunaStore
+    Categories, Tiles, Builds, ToggleCategories, ExplorerTiles, StoreCards, ViewMenu, Up, Forward, Home, Downloads, DownloadList, DownloadStop, DownloadRetry, DownloadFolder, Install, DeveloperSite, About, Settings, DownloadHistoryMenu, DownloadHistoryRemove, DownloadHistoryClear, QueueDistribution, DownloadStart, AddToDownloads, DownloadPause, CatalogSearch, RunCatalogSearch, CatalogIcons, CatalogList, CatalogDetails, CatalogDetailsLarge, CopyAppLink, Account, ReviewStars, ReviewTextEdit, ReviewSave, ReviewDelete, ReviewSignIn, MyProfile, Notifications, Collections, AddDefaultCollection, PickCollections, CheckUpdates, CheckUpdatesOnStartup, OpenInLunaStore, HelpContents
 };
 
 constexpr UINT_PTR PollTimer = 1;
@@ -1091,6 +1092,7 @@ private:
             DestroyWindow(window_);
             return 0;
         case WM_DESTROY:
+            if (htmlHelp_) htmlHelp_(nullptr, nullptr, HH_CLOSE_ALL, 0);
             KillTimer(window_, PollTimer);
             KillTimer(window_, CacheMaintenanceTimer);
             PostQuitMessage(0);
@@ -1167,6 +1169,8 @@ private:
         AppendMenuW(tools, MF_STRING, CheckUpdates, Tr(L"Проверить обновления…", L"Check for updates…"));
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(tools), Tr(L"&Инструменты", L"&Tools"));
         const auto help = CreatePopupMenu();
+        AppendMenuW(help, MF_STRING, HelpContents, Tr(L"&Содержание справки\tF1", L"&Help contents\tF1"));
+        AppendMenuW(help, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(help, MF_STRING, About, Tr(L"&О программе…", L"&About…"));
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(help), Tr(L"&Справка", L"&Help"));
         SetMenu(window_, menu);
@@ -10833,6 +10837,37 @@ private:
             });
     }
 
+    void OpenHelp() {
+        wchar_t module[MAX_PATH] = {};
+        const auto length = GetModuleFileNameW(nullptr, module, ARRAYSIZE(module));
+        if (length && length < ARRAYSIZE(module)) {
+            std::wstring path(module, length);
+            path.resize(path.find_last_of(L'\\') + 1);
+            path += EnglishInterface() ? L"LunaCatalog-en.chm" : L"LunaCatalog-ru.chm";
+            if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                if (!htmlHelp_) {
+                    wchar_t systemDirectory[MAX_PATH] = {};
+                    const auto size = GetSystemDirectoryW(systemDirectory, ARRAYSIZE(systemDirectory));
+                    if (size && size < ARRAYSIZE(systemDirectory)) {
+                        const auto libraryPath = std::wstring(systemDirectory, size) + L"\\hhctrl.ocx";
+                        const auto library = LoadLibraryW(libraryPath.c_str());
+                        if (library) {
+                            const auto symbol = GetProcAddress(library, "HtmlHelpW");
+                            static_assert(sizeof(htmlHelp_) == sizeof(symbol), "Win32 function pointer size");
+                            memcpy(&htmlHelp_, &symbol, sizeof(htmlHelp_));
+                            if (!htmlHelp_) FreeLibrary(library);
+                        }
+                    }
+                }
+                if (htmlHelp_ && htmlHelp_(window_, path.c_str(), HH_DISPLAY_TOC, 0)) return;
+            }
+        }
+        MessageBoxW(window_,
+                    Tr(L"Не удалось открыть справку. Проверьте наличие файла справки рядом с LunaCatalog.exe и компонентов HTML Help в Windows.",
+                       L"Could not open Help. Check that the help file is next to LunaCatalog.exe and Windows HTML Help is available."),
+                    L"LunaCatalog", MB_OK | MB_ICONWARNING);
+    }
+
     void Command(int command) {
         switch (command) {
         case Home:
@@ -11012,6 +11047,9 @@ private:
                                 accountSession_.refresh.empty() ? IDD_ACCOUNT_LOGIN : IDD_ACCOUNT_SESSION),
                             window_, AccountDispatch, reinterpret_cast<LPARAM>(this));
             break;
+        case HelpContents:
+            OpenHelp();
+            break;
         case About:
             ShellAboutA(window_, "LunaCatalog", "LunaStore catalog client for Windows XP", windowIcon_);
             break;
@@ -11022,6 +11060,7 @@ private:
     }
 
     HINSTANCE instance_;
+    decltype(&HtmlHelpW) htmlHelp_ = nullptr;
     LanguagePreferences languagePreferences_;
     HWND languageSettingsPage_ = nullptr;
     Job* languagesJob_ = nullptr;
@@ -11298,7 +11337,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         Window client(instance, languages);
         const auto window = client.Create(show);
         if (window) {
-            ACCEL keys[] = {{FVIRTKEY, VK_F5, Refresh}, {FVIRTKEY | FALT, VK_LEFT, Back},
+            ACCEL keys[] = {{FVIRTKEY, VK_F1, HelpContents}, {FVIRTKEY, VK_F5, Refresh}, {FVIRTKEY | FALT, VK_LEFT, Back},
                             {FVIRTKEY | FALT, VK_RIGHT, Forward}};
             const auto accelerators = CreateAcceleratorTableW(keys, ARRAYSIZE(keys));
             MSG message = {};
