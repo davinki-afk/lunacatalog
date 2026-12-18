@@ -8,6 +8,8 @@
 <h1>Troubleshooting</h1>
 <h2>The catalog does not load</h2>
 <p>Check your network connection and Windows date and time. Press F5. If you configured another server, check its API in the Server tab. On older systems, check that the system root certificates are up to date.</p>
+<h2>Certificate verification fails</h2>
+<p>Check Windows date and time and make sure the HTTPS address matches the name in the server certificate. If the Windows trusted roots are outdated, select the supplied <code>cacert.pem</code> in Settings &rarr; Server. For a private server, select its trusted internal CA file or install that CA in Windows. Check the API, save the settings and restart the client. See <a href="server.html">Server</a> for detailed instructions.</p>
 <h2>The client does not start</h2>
 <p>Extract the entire package. A compatible 32-bit libcurl.dll must be next to LunaCatalog.exe. The minimum supported system is Windows XP SP3 (x86).</p>
 <h2>Cannot sign in</h2>

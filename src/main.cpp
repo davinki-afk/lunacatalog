@@ -6,6 +6,7 @@
 #include "../res/settings.h"
 
 #include <commctrl.h>
+#include <commdlg.h>
 #include <richedit.h>
 #include <shellapi.h>
 #include <shlwapi.h>
@@ -602,7 +603,7 @@ public:
         const auto height = (std::min)(Px(666), static_cast<int>(work.bottom - work.top) - Px(12));
         const int x = (work.left + work.right - width) / 2;
         const int y = (work.top + work.bottom - height) / 2;
-        auto window = CreateWindowExW(0, type.lpszClassName, L"LunaCatalog " LUNACATALOG_VERSION_TEXT,
+        auto window = CreateWindowExW(0, type.lpszClassName, L"LunaCatalog",
                                      WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x,
                                      y, width, height, nullptr, nullptr, instance_, this);
         if (window) {
@@ -5612,7 +5613,7 @@ private:
                     profile_ = std::move(profile);
                     LoadProfileIcons();
                     Stop(profileAvatarJob_);
-                    if (!profileAvatar_ && profile_.avatar.compare(0, 8, L"https://") == 0) {
+                    if (!profileAvatar_ && IsServerHttpUrl(profile_.avatar, ActiveServer())) {
                         Start<std::string>(profileAvatarJob_,
                             [this, url = profile_.avatar](const Transfer& transfer) {
                                 return LoadCatalogImage(url, false, transfer);
@@ -9485,11 +9486,20 @@ private:
         UpdateCacheOptimization();
     }
 
+    static bool ReadServerFields(HWND page, ServerConfig& config) {
+        config.nativeCa = IsDlgButtonChecked(page, IDC_SERVER_NATIVE_CA) == BST_CHECKED;
+        config.caFile = ControlText(GetDlgItem(page, IDC_SERVER_CA_FILE));
+        return config.caFile.find_first_of(L"\r\n") == std::wstring::npos &&
+            ParseServerConfig(ControlText(GetDlgItem(page, IDC_SERVER_API)),
+                              ControlText(GetDlgItem(page, IDC_SERVER_WEBSITE)), config) &&
+            config.HasValidCertificateSettings();
+    }
+
     void CheckSettingsServer(HWND page) {
         ServerConfig candidate;
-        if (!ParseServerConfig(ControlText(GetDlgItem(page, IDC_SERVER_API)), L"", candidate)) {
+        if (!ReadServerFields(page, candidate)) {
             SetDlgItemTextW(page, IDC_SERVER_STATUS,
-                            Tr(L"Укажите корректный HTTPS-адрес API.", L"Enter a valid HTTPS API address."));
+                            Tr(L"Проверьте адреса HTTP/HTTPS и настройки сертификатов.", L"Check the HTTP/HTTPS addresses and certificate settings."));
             SetFocus(GetDlgItem(page, IDC_SERVER_API));
             return;
         }
@@ -9512,6 +9522,8 @@ private:
     static void SetServerFields(HWND page, const ServerConfig& config) {
         SetDlgItemTextW(page, IDC_SERVER_API, config.api.c_str());
         SetDlgItemTextW(page, IDC_SERVER_WEBSITE, config.website.c_str());
+        CheckDlgButton(page, IDC_SERVER_NATIVE_CA, config.nativeCa ? BST_CHECKED : BST_UNCHECKED);
+        SetDlgItemTextW(page, IDC_SERVER_CA_FILE, config.caFile.c_str());
     }
 
     static DWORD SelectedSearchFields(HWND page) {
@@ -9542,12 +9554,15 @@ private:
             case IDC_CACHE_OPTIMIZE:
             case IDC_SERVER_CHECK:
             case IDC_SERVER_DEFAULT:
+            case IDC_SERVER_NATIVE_CA:
+            case IDC_SERVER_CA_BROWSE:
             case IDC_DELETE_INSTALLER:
             case IDC_UPDATE_AUTO:
             case IDC_PLATFORM_AUTO:
                 return SendMessageW(GetParent(page), message, wParam, lParam);
             case IDC_SERVER_API:
             case IDC_SERVER_WEBSITE:
+            case IDC_SERVER_CA_FILE:
                 if (HIWORD(wParam) == EN_CHANGE)
                     return SendMessageW(GetParent(page), message, wParam, lParam);
                 break;
@@ -9597,8 +9612,11 @@ private:
         SetDlgItemTextW(cache, IDC_CACHE_OPTIMIZE, L"Optimize database");
         SetDlgItemTextW(settings.pages[3], IDC_PLATFORM_AUTO, L"Detect the platform automatically");
         const auto server = settings.pages[4];
-        SetDlgItemTextW(server, IDC_SERVER_API_LABEL, L"API address (HTTPS)");
+        SetDlgItemTextW(server, IDC_SERVER_API_LABEL, L"API address (HTTP/HTTPS)");
         SetDlgItemTextW(server, IDC_SERVER_WEBSITE_LABEL, L"Website address (optional)");
+        SetDlgItemTextW(server, IDC_SERVER_NATIVE_CA, L"Use Windows trusted root certificates");
+        SetDlgItemTextW(server, IDC_SERVER_CA_LABEL, L"Root certificate file (PEM, optional)");
+        SetDlgItemTextW(server, IDC_SERVER_CA_BROWSE, L"Browse…");
         SetDlgItemTextW(server, IDC_SERVER_CHECK, L"Check API");
         SetDlgItemTextW(server, IDC_SERVER_DEFAULT, L"Restore defaults");
         SetDlgItemTextW(server, IDC_SERVER_RESTART, L"Server changes take effect after restart.");
@@ -9636,6 +9654,8 @@ private:
                    SelectedSearchFields(settings.pages[6]) != settings.window.searchFields_ ||
                    ControlText(GetDlgItem(settings.pages[4], IDC_SERVER_API)) != settings.server.api ||
                    ControlText(GetDlgItem(settings.pages[4], IDC_SERVER_WEBSITE)) != settings.server.website ||
+                   ControlText(GetDlgItem(settings.pages[4], IDC_SERVER_CA_FILE)) != settings.server.caFile ||
+                   (IsDlgButtonChecked(settings.pages[4], IDC_SERVER_NATIVE_CA) == BST_CHECKED) != settings.server.nativeCa ||
                    LanguageSettingsChanged(SelectedLanguages(settings.pages[0], settings.window.languagePreferences_),
                                            settings.window.languagePreferences_));
     }
@@ -9722,6 +9742,7 @@ private:
             self.serverSettingsPage_ = settings.pages[4];
             for (const int field : {IDC_SERVER_API, IDC_SERVER_WEBSITE})
                 SendDlgItemMessageW(self.serverSettingsPage_, field, EM_SETLIMITTEXT, 512, 0);
+            SendDlgItemMessageW(self.serverSettingsPage_, IDC_SERVER_CA_FILE, EM_SETLIMITTEXT, 2048, 0);
             SetServerFields(self.serverSettingsPage_, settings.server);
             const auto updatePage = settings.pages[5];
             const auto updateSource = GetDlgItem(updatePage, IDC_UPDATE_SOURCE);
@@ -9819,16 +9840,31 @@ private:
             return TRUE;
         case IDC_SERVER_API:
         case IDC_SERVER_WEBSITE:
+        case IDC_SERVER_CA_FILE:
+        case IDC_SERVER_NATIVE_CA:
             Stop(settings->window.serverCheckJob_);
             SetEnabled(GetDlgItem(settings->pages[4], IDC_SERVER_CHECK), true);
             SetDlgItemTextW(settings->pages[4], IDC_SERVER_STATUS, L"");
             UpdateSettingsApply(dialog, *settings);
             return TRUE;
+        case IDC_SERVER_CA_BROWSE: {
+            wchar_t path[2049] = {};
+            OPENFILENAMEW options{};
+            options.lStructSize = sizeof(options);
+            options.hwndOwner = dialog;
+            options.lpstrFilter = L"PEM (*.pem;*.crt;*.cer)\0*.pem;*.crt;*.cer\0All files (*.*)\0*.*\0";
+            options.lpstrFile = path;
+            options.nMaxFile = ARRAYSIZE(path);
+            options.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+            if (GetOpenFileNameW(&options)) SetDlgItemTextW(settings->pages[4], IDC_SERVER_CA_FILE, path);
+            return TRUE;
+        }
         case IDC_SERVER_CHECK:
             settings->window.CheckSettingsServer(settings->pages[4]);
             return TRUE;
         case IDC_SERVER_DEFAULT:
             SetServerFields(settings->pages[4], ServerConfig{});
+            UpdateSettingsApply(dialog, *settings);
             return TRUE;
         case IDC_DEFAULT_FOLDER:
             SetSettingsFolder(dialog, *settings, DefaultDownloadFolder());
@@ -9837,12 +9873,11 @@ private:
         case IDC_SETTINGS_APPLY: {
             const auto serverPage = settings->pages[4];
             ServerConfig server;
-            if (!ParseServerConfig(ControlText(GetDlgItem(serverPage, IDC_SERVER_API)),
-                                   ControlText(GetDlgItem(serverPage, IDC_SERVER_WEBSITE)), server)) {
+            if (!ReadServerFields(serverPage, server)) {
                 TabCtrl_SetCurSel(GetDlgItem(dialog, IDC_SETTINGS_TABS), 4);
                 ShowSettingsPage(dialog, *settings);
                 SetDlgItemTextW(serverPage, IDC_SERVER_STATUS,
-                                Tr(L"Проверьте HTTPS-адреса API и сайта.", L"Check the HTTPS addresses of the API and website."));
+                                Tr(L"Проверьте адреса HTTP/HTTPS и настройки сертификатов.", L"Check the HTTP/HTTPS addresses and certificate settings."));
                 return TRUE;
             }
             wchar_t path[MAX_PATH] = {};
@@ -9931,8 +9966,8 @@ private:
                 settings->server = server;
                 SetServerFields(serverPage, server);
                 const auto message = server == ActiveServer() ? Tr(L"Настройки сервера сохранены.", L"Server settings saved.") :
-                    Tr(L"Адрес сохранён. Перезапустите LunaCatalog для смены сервера.",
-                       L"Address saved. Restart LunaCatalog to switch servers.");
+                    Tr(L"Настройки сохранены. Перезапустите LunaCatalog.",
+                       L"Settings saved. Restart LunaCatalog.");
                 SetDlgItemTextW(serverPage, IDC_SERVER_STATUS, message);
                 self.Status(message);
             }
@@ -10262,7 +10297,7 @@ private:
                     if (!accountSession_) SetDlgItemTextW(dialog, IDC_ACCOUNT_STATUS, error.c_str());
                     return;
                 }
-                if (identity.avatar.compare(0, 8, L"https://") != 0) return;
+                if (!IsServerHttpUrl(identity.avatar, ActiveServer())) return;
                 Start<std::string>(accountAvatarJob_,
                     [this, url = std::move(identity.avatar)](const Transfer& transfer) {
                         return LoadCatalogImage(url, false, transfer);

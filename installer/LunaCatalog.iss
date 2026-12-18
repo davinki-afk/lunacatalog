@@ -1,7 +1,7 @@
 ; Compile with Inno Setup 5.6.1 Unicode to retain Windows XP support.
 ; The installer kit already contains the payload under bin\installer-files.
 #define AppName "LunaCatalog"
-#define AppVersion "1.3"
+#define AppVersion "1.4"
 #define AppPublisher "Nordy"
 #define AppExe "LunaCatalog.exe"
 #define CurlDll "libcurl.dll"
@@ -47,15 +47,17 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#PayloadDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\{#CurlDll}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\cacert.pem"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\LunaCatalog-ru.chm"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\LunaCatalog-en.chm"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\README.ru.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\legal\*"; DestDir: "{app}\legal"; Flags: ignoreversion recursesubdirs
 Source: "{#PayloadDir}\patch\*"; DestDir: "{app}\patch"; Flags: ignoreversion recursesubdirs
 
 [InstallDelete]
 Type: files; Name: "{app}\curl.exe"
-Type: files; Name: "{app}\curl-ca-bundle.crt"
+; Preserve existing CA bundles because they may be selected in the Server settings.
 Type: files; Name: "{commonprograms}\{#AppName}\{#AppName}.lnk"
 Type: dirifempty; Name: "{commonprograms}\{#AppName}"
 

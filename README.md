@@ -1,4 +1,4 @@
-# LunaCatalog 1.3
+# LunaCatalog 1.4
 
 LunaCatalog is a native desktop client for [LunaStore](https://lunastore.app/). It targets **Windows XP SP3 (32-bit x86)** and lets you browse the catalog, read reviews, choose compatible releases, and manage downloads from one window.
 
@@ -16,7 +16,7 @@ Extract the complete portable ZIP to a folder and run `LunaCatalog.exe`. Keep th
 
 Open **Help → Help contents** or press **F1** for the built-in Windows HTML Help guide. Keep both `LunaCatalog-ru.chm` and `LunaCatalog-en.chm` next to the executable.
 
-HTTPS uses the Windows certificate stores. The computer needs a correct date and time and trusted roots for the LunaStore instance and its media and download hosts. The client loads libcurl directly and needs no separate curl executable or CA bundle.
+HTTPS uses the Windows certificate stores by default. In Settings → Server, you can also select a PEM file containing trusted CA certificates, with or without the Windows trusted roots. HTTPS checks the certificate chain and hostname. The computer needs a correct date and time. The client loads libcurl directly. The release includes `cacert.pem`, a [Mozilla public root CA bundle from curl](https://curl.se/docs/caextract.html), which can be selected in the Server tab if the Windows trust store is outdated. Private or internal CA certificates must be provided separately.
 
 ## Features
 
@@ -28,7 +28,7 @@ HTTPS uses the Windows certificate stores. The computer needs a correct date and
 | Handling downloaded files | Save files, open their folder, or follow the distribution type supplied by LunaStore. Executables and installers can run in sequence while later files download. For ZIP distributions with a configured entry point, LunaCatalog extracts the archive into a separate folder and launches that entry. A paused download resumes when the server accepts the saved range, otherwise it restarts. |
 | Account and reviews | Sign in with your LunaStore account, including a six-digit authenticator code when required. Set a star rating, write or update a review, and delete your own review directly from the app page. Sign-in survives restarts through a refresh token protected by Windows DPAPI for the current user. Signing out clears the stored token. |
 | Profiles and collections | Open publisher and reviewer profiles to see their avatar, bio, contacts, recent published apps, and public collections. **My collections** includes your private collections. Collection pages show creation and update dates and use your selected catalog view for their apps. The Notifications shortcut opens your inbox inside the client. |
-| Settings and offline browsing | Choose English or Russian for the interface and select the catalog language separately. Browse cached categories and app lists while offline. Configure cache retention and the download folder. The Server tab accepts a compatible HTTPS instance and can check its API health. Server changes take effect after restart. |
+| Settings and offline browsing | Choose English or Russian for the interface and select the catalog language separately. Browse cached categories and app lists while offline. Configure cache retention and the download folder. The Server tab accepts a compatible HTTP or HTTPS instance and can check its API health using the selected certificates. For an HTTP API, the certificate file may be left blank and Windows trusted roots may be disabled. HTTP sends data, including account credentials, without transport encryption. Server changes take effect after restart. |
 
 Use **Settings → Updates** to choose LunaStore or GitHub and enable startup checks. **Tools → Check for updates** starts a manual check. When you accept an update, the client downloads the installer, verifies it, and closes to let the installer run.
 
@@ -95,7 +95,7 @@ When preparing an XP release, inspect the imports of **both** binaries and run t
 
 Use **Inno Setup 5.6.1 Unicode**, the version expected by [LunaCatalog.iss](installer/LunaCatalog.iss). Extract the installer kit, or stage the following under `bin/installer-files/` in the source tree:
 
-- The freshly built `LunaCatalog.exe`, the matching `libcurl.dll`, both `LunaCatalog-ru.chm` and `LunaCatalog-en.chm` from `bin/`, and `README.md`.
+- The freshly built `LunaCatalog.exe`, the matching `libcurl.dll`, `cacert.pem`, both `LunaCatalog-ru.chm` and `LunaCatalog-en.chm` from `bin/`, and `README.md` and `README.ru.md`.
 - The `legal/` and `patch/` directories from the matching release payload.
 
 Open `installer\LunaCatalog.iss` in the Inno Setup compiler, or run this from the project directory with `ISCC.exe` on your `PATH`:

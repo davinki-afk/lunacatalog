@@ -118,14 +118,18 @@ STYLE DS_CONTROL | DS_SHELLFONT | WS_CHILD | WS_CLIPSIBLINGS
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT          "Адрес API (HTTPS)", IDC_SERVER_API_LABEL, 8, 10, 271, 10
+    LTEXT          "Адрес API (HTTP/HTTPS)", IDC_SERVER_API_LABEL, 8, 10, 271, 10
     EDITTEXT       IDC_SERVER_API, 8, 23, 271, 14, ES_AUTOHSCROLL
     LTEXT          "Адрес сайта (необязательно)", IDC_SERVER_WEBSITE_LABEL, 8, 46, 271, 10
     EDITTEXT       IDC_SERVER_WEBSITE, 8, 59, 271, 14, ES_AUTOHSCROLL
-    PUSHBUTTON     "Проверить API", IDC_SERVER_CHECK, 8, 83, 87, 14
-    PUSHBUTTON     "По умолчанию", IDC_SERVER_DEFAULT, 102, 83, 80, 14
-    LTEXT          "", IDC_SERVER_STATUS, 8, 103, 271, 36, SS_NOPREFIX
-    LTEXT          "Смена сервера применяется после перезапуска.", IDC_SERVER_RESTART, 8, 145, 271, 20
+    CONTROL        "Доверенные сертификаты Windows", IDC_SERVER_NATIVE_CA, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 79, 271, 12
+    LTEXT          "Файл корневых сертификатов (PEM, необязательно)", IDC_SERVER_CA_LABEL, 8, 95, 271, 10
+    EDITTEXT       IDC_SERVER_CA_FILE, 8, 107, 218, 14, ES_AUTOHSCROLL
+    PUSHBUTTON     "Обзор…", IDC_SERVER_CA_BROWSE, 231, 107, 48, 14
+    PUSHBUTTON     "Проверить API", IDC_SERVER_CHECK, 8, 126, 87, 14
+    PUSHBUTTON     "По умолчанию", IDC_SERVER_DEFAULT, 102, 126, 80, 14
+    LTEXT          "", IDC_SERVER_STATUS, 8, 141, 271, 20, SS_NOPREFIX
+    LTEXT          "Настройки сервера действуют после перезапуска.", IDC_SERVER_RESTART, 8, 162, 271, 10
 END
 
 IDD_ACCOUNT_LOGIN DIALOGEX 0, 0, 154, 119

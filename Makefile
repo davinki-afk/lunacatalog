@@ -10,7 +10,7 @@ ifeq ($(ARCH_MSVCRT),1)
 CC += -mcrtdll=msvcrt-os
 LDFLAGS += -mcrtdll=msvcrt-os -Wl,-u,___ms_vsnprintf
 endif
-LDLIBS += -lcomctl32 -lshell32 -ladvapi32 -lcrypt32 -lole32 -lgdiplus -lmsimg32 -luxtheme -lshlwapi
+LDLIBS += -lcomctl32 -lcomdlg32 -lshell32 -ladvapi32 -lcrypt32 -lole32 -lgdiplus -lmsimg32 -luxtheme -lshlwapi
 objects = obj/main.o obj/server_config.o obj/localization.o obj/description.o obj/md4c.o obj/catalog.o obj/distribution.o obj/miniz.o obj/catalog_cache.o obj/sqlite3.o obj/transport.o obj/shell_pane.o obj/lunacatalog.res.o
 
 .PHONY: all clean

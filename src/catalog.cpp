@@ -174,7 +174,7 @@ std::string TextAfter(const std::string& text, const std::string& prefix, char d
 
 Json ReadGitHubReleasePage(const Transfer& transfer) {
     const auto url = FromUtf8("https://github.com" + GitHubReleasePath + "latest");
-    const auto html = Http().Get(url, 1024 * 1024, transfer);
+    const auto html = Http({}, ServerConfig{}).Get(url, 1024 * 1024, transfer);
     const auto title = TextAfter(html, "property=\"og:title\" content=\"Release ", '"');
     const auto separator = title.find(" · ");
     const auto tag = TextAfter(html, "src=\"https://github.com" + GitHubReleasePath + "expanded_assets/", '"');
@@ -189,7 +189,7 @@ Json ReadGitHubReleasePage(const Transfer& transfer) {
 }
 
 Json ReadGitHubReleaseAssets(const std::string& tag, const Transfer& transfer) {
-    const auto html = Http().Get(FromUtf8("https://github.com" + GitHubReleasePath + "expanded_assets/" + tag),
+    const auto html = Http({}, ServerConfig{}).Get(FromUtf8("https://github.com" + GitHubReleasePath + "expanded_assets/" + tag),
                                  1024 * 1024, transfer);
     const auto prefix = GitHubReleasePath + "download/" + tag + "/";
     const auto link = "href=\"" + prefix;
@@ -224,14 +224,14 @@ ClientUpdate CheckClientUpdate(UpdateSource source, const Transfer& transfer) {
     Json data;
     bool useGitHubPage = false;
     if (github) {
-        const auto reply = Http().AccountJson(AccountMethod::Get,
+        const auto reply = Http({}, ServerConfig{}).AccountJson(AccountMethod::Get,
             L"https://api.github.com/repos/davinki-afk/lunacatalog/releases/latest", {}, transfer, {}, 1024 * 1024);
         useGitHubPage = reply.status == 403 || reply.status == 429;
         if (useGitHubPage) data = ReadGitHubReleasePage(transfer);
         else if (reply.status == 200) data = Json::parse(reply.body);
         else throw std::wstring(Tr(L"GitHub вернул HTTP ", L"GitHub returned HTTP ")) + std::to_wstring(reply.status);
     } else {
-        data = Json::parse(Http().Get(L"https://api.lunastore.app/v3/apps/959/", 1024 * 1024, transfer));
+        data = Json::parse(Http({}, ServerConfig{}).Get(L"https://api.lunastore.app/v3/apps/959/", 1024 * 1024, transfer));
     }
     ClientUpdate result;
     result.version = String(data, github ? "tag_name" : "version");
@@ -267,7 +267,7 @@ ClientUpdate CheckClientUpdate(UpdateSource source, const Transfer& transfer) {
     } else {
         const auto base = std::wstring(L"https://api.lunastore.app/v3/");
         for (int offset = 0;;) {
-            const auto response = Json::parse(Http().Get(base + L"apps/959/distributions/?limit=100&offset=" +
+            const auto response = Json::parse(Http({}, ServerConfig{}).Get(base + L"apps/959/distributions/?limit=100&offset=" +
                                                         std::to_wstring(offset), JsonLimit, transfer));
             auto page = ReadPage<Json>(response, [](const Json& item) { return item; });
             for (const auto& item : page.items) {
@@ -343,7 +343,7 @@ std::wstring InstallerSha256(HANDLE file, HANDLE stop) {
 
 DownloadedClientUpdate DownloadClientUpdate(const ClientUpdate& update, const std::wstring& folder,
                                             const Transfer& transfer) {
-    auto file = Http().Download(update.url, folder, L"LunaCatalog-XP-x86-Setup", transfer);
+    auto file = Http({}, ServerConfig{}).Download(update.url, folder, L"LunaCatalog-XP-x86-Setup", transfer);
     auto lock = std::make_shared<Handle>(CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
                                                    OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     BY_HANDLE_FILE_INFORMATION info = {};
@@ -364,7 +364,7 @@ DownloadedClientUpdate DownloadClientUpdate(const ClientUpdate& update, const st
 }
 
 void Store::CheckHealth(const ServerConfig& server, const Transfer& transfer) {
-    const auto reply = Http().AccountJson(AccountMethod::Get, server.api + L"health/", {}, transfer);
+    const auto reply = Http({}, server).AccountJson(AccountMethod::Get, server.api + L"health/", {}, transfer);
     if (reply.status != 200)
         throw std::wstring(Tr(L"Сервер вернул HTTP ", L"The server returned HTTP ")) + std::to_wstring(reply.status) + L".";
     const auto data = Json::parse(reply.body, nullptr, false);
@@ -391,7 +391,7 @@ std::vector<HomeSection> Store::Home(const Transfer& transfer) const {
     // The rich storefront publishes section membership in its HTML. Fetch app records through V3.
     using Kind = HomeSection::Kind;
     const auto website = ActiveServer().Website();
-    const bool customServer = !(ActiveServer() == ServerConfig{});
+    const bool customServer = ActiveServer().api != ServerConfig{}.api || !ActiveServer().website.empty();
     const auto apiHome = [&]() {
         auto page = ReadPage<App>(Json::parse(http_.Get(ListUrl(L"apps/", 24, 0), JsonLimit, transfer)), ReadApp);
         return std::vector<HomeSection>{{Kind::Category, 0, std::move(page.items)}};
@@ -706,7 +706,7 @@ App ReadDetailedApp(const Json& data) {
         for (const auto& url : *screenshots) {
             if (!url.is_string()) continue;
             auto path = FromUtf8(url.get_ref<const std::string&>());
-            if (path.compare(0, 8, L"https://") == 0 &&
+            if (IsServerHttpUrl(path, ActiveServer()) &&
                 std::find(app.screenshots.begin(), app.screenshots.end(), path) == app.screenshots.end())
                 app.screenshots.push_back(std::move(path));
         }

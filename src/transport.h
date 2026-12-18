@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include "server_config.h"
 #include <string>
 #include <vector>
 
@@ -43,7 +44,7 @@ struct JsonReply {
 
 class Http {
 public:
-    explicit Http(const std::wstring& language = {});
+    explicit Http(const std::wstring& language = {}, const ServerConfig& server = ActiveServer());
     std::wstring ResponseLanguage(const std::wstring& url, const Transfer& transfer) const;
     std::string Get(const std::wstring& url, DWORD limit, const Transfer& transfer) const;
     std::vector<std::string> GetImages(const std::vector<std::wstring>& urls, DWORD limit,
@@ -63,6 +64,7 @@ private:
                    JsonReply* accountReply = nullptr, AccountMethod method = AccountMethod::Get,
                    const std::string& access = {}) const;
     std::wstring directory_, language_;
+    ServerConfig server_;
 };
 
 }

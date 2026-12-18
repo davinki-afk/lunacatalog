@@ -433,7 +433,7 @@ std::wstring FromUtf8(const std::string& value) {
     return result;
 }
 
-Http::Http(const std::wstring& language) : language_(language) {
+Http::Http(const std::wstring& language, const ServerConfig& server) : language_(language), server_(server) {
     wchar_t path[MAX_PATH + 1];
     const DWORD length = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
     if (!length || length >= ARRAYSIZE(path)) throw std::wstring(Tr(L"Не удалось найти папку LunaCatalog.", L"Could not find the LunaCatalog folder."));
@@ -445,8 +445,8 @@ Http::Response Http::Fetch(const std::wstring& url, DWORD limit, HANDLE output,
                            const Transfer& transfer, const std::string& json, LONGLONG offset,
                            const std::string& validator, bool acceptAnySuccess,
                            JsonReply* accountReply, AccountMethod method, const std::string& access) const {
-    if (url.compare(0, 8, L"https://") != 0 || url.find(L'\0') != std::wstring::npos)
-        throw std::wstring(Tr(L"Сервер вернул недопустимый HTTPS-адрес.", L"The server returned an invalid HTTPS URL."));
+    if (!IsServerHttpUrl(url, server_) || url.find(L'\0') != std::wstring::npos)
+        throw std::wstring(Tr(L"Сервер вернул недопустимый HTTP(S)-адрес.", L"The server returned an invalid HTTP(S) URL."));
     if (WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) throw std::wstring(Tr(L"Запрос отменён.", L"Request cancelled."));
 
     static const CurlApi curl(directory_);
@@ -474,8 +474,10 @@ Http::Response Http::Fetch(const std::wstring& url, DWORD limit, HANDLE output,
             throw std::wstring(Tr(L"Не удалось настроить запрос libcurl.", L"Could not configure the libcurl request."));
     };
     set(CURLOPT_URL, ToUtf8(url).c_str());
-    set(CURLOPT_PROTOCOLS_STR, "https");
-    set(CURLOPT_REDIR_PROTOCOLS_STR, "https");
+    const bool plainHttp = _wcsnicmp(url.c_str(), L"http://", 7) == 0;
+    const char* protocols = plainHttp ? "http,https" : "https";
+    set(CURLOPT_PROTOCOLS_STR, protocols);
+    set(CURLOPT_REDIR_PROTOCOLS_STR, protocols);
     set(CURLOPT_FOLLOWLOCATION, accountReply ? 0L : 1L);
     set(CURLOPT_MAXREDIRS, 8L);
     set(CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L);
@@ -483,9 +485,20 @@ Http::Response Http::Fetch(const std::wstring& url, DWORD limit, HANDLE output,
     set(CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
     set(CURLOPT_SSL_VERIFYPEER, 1L);
     set(CURLOPT_SSL_VERIFYHOST, 2L);
-    set(CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA | CURLSSLOPT_NO_PARTIALCHAIN));
+    set(CURLOPT_SSL_OPTIONS, static_cast<long>((server_.nativeCa ? CURLSSLOPT_NATIVE_CA : 0) | CURLSSLOPT_NO_PARTIALCHAIN));
     set(CURLOPT_CAINFO, static_cast<const char*>(nullptr));
     set(CURLOPT_CAPATH, static_cast<const char*>(nullptr));
+    if (!server_.caFile.empty()) {
+        Handle certificate(CreateFileW(server_.caFile.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                                       nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+        if (!certificate)
+            throw std::wstring(Tr(L"Не удалось открыть файл сертификатов.", L"Could not open the certificate file."));
+        auto pem = ReadFileContents(certificate.get(), 16 * 1024 * 1024);
+        if (pem.empty())
+            throw std::wstring(Tr(L"Файл сертификатов пуст.", L"The certificate file is empty."));
+        curl_blob blob{&pem[0], pem.size(), CURL_BLOB_COPY};
+        set(CURLOPT_CAINFO_BLOB, &blob);
+    }
     set(CURLOPT_NOSIGNAL, 1L);
     set(CURLOPT_CONNECTTIMEOUT, 12L);
     set(CURLOPT_LOW_SPEED_LIMIT, 1L);
@@ -541,8 +554,8 @@ Http::Response Http::Fetch(const std::wstring& url, DWORD limit, HANDLE output,
         return response;
     }
     if (code == CURLE_PEER_FAILED_VERIFICATION || code == CURLE_SSL_CACERT_BADFILE)
-        throw std::wstring(Tr(L"Ошибка проверки сертификата. Проверьте дату Windows и доверенные корневые сертификаты.",
-                              L"Certificate verification failed. Check the Windows clock and trusted root certificates."));
+        throw std::wstring(Tr(L"Ошибка проверки сертификата. Проверьте дату Windows и настройки сертификатов на вкладке «Сервер».",
+                              L"Certificate verification failed. Check the Windows clock and certificate settings on the Server tab."));
     if (accountReply && code == CURLE_OK && status) {
         accountReply->status = status;
         return response;
