@@ -1,0 +1,137 @@
+name: Build LunaCatalog release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows XP x86 client and ZIP archives
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-i686-posix g++-mingw-w64-i686-posix binutils-mingw-w64-i686 fp-utils
+      - name: Extract curl headers
+        run: |
+          tar -xf third_party/curl/curl-8.20.0.tar.xz -C "$RUNNER_TEMP" curl-8.20.0/include
+      - name: Build both help files
+        run: python3 scripts/build-help.py
+      - name: Compile LunaCatalog
+        run: |
+          make -j"$(nproc)" CC=i686-w64-mingw32-gcc-posix CXX=i686-w64-mingw32-g++-posix CURL_INCLUDE="$RUNNER_TEMP/curl-8.20.0/include"
+      - name: Download current Mozilla CA bundle
+        run: |
+          mkdir -p bin
+          curl --fail --silent --show-error --location --retry 3 https://curl.se/ca/cacert.pem -o bin/cacert.pem
+          curl --fail --silent --show-error --location --retry 3 https://curl.se/ca/cacert.pem.sha256 -o bin/cacert.pem.sha256
+          (cd bin && sha256sum --check cacert.pem.sha256)
+          openssl crl2pkcs7 -nocrl -certfile bin/cacert.pem -out /dev/null
+      - name: Package the portable ZIP and installer kit
+        run: |
+          args=()
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            args+=(--tag "$GITHUB_REF_NAME")
+          fi
+          python3 scripts/package-release.py "${args[@]}"
+      - name: Check Windows XP binary targets
+        run: |
+          for binary in bin/LunaCatalog.exe bin/libcurl.dll; do
+            i686-w64-mingw32-objdump -f "$binary" | grep -q 'file format pei-i386'
+            imports="$(i686-w64-mingw32-objdump -p "$binary")"
+            grep -qE 'MajorSubsystemVersion[[:space:]]+5$' <<< "$imports"
+            grep -qE 'MinorSubsystemVersion[[:space:]]+1$' <<< "$imports"
+            grep -qi 'DLL Name: msvcrt.dll' <<< "$imports"
+            if grep -qiE 'DLL Name: (api-ms-win-crt-|ucrtbase\.dll)' <<< "$imports"; then
+              echo "Unexpected UCRT dependency: $binary" >&2
+              exit 1
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lunacatalog-archives
+          path: |
+            bin/LunaCatalog-Windows-x86.zip
+            bin/LunaCatalog-XP-x86-installer-kit.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  installer:
+    name: Compile Inno Setup 5.6.1 Unicode installer
+    needs: build
+    runs-on: windows-2022
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lunacatalog-archives
+          path: archives
+      - name: Install Inno Setup 5.6.1 Unicode
+        shell: pwsh
+        run: |
+          $download = Join-Path $env:RUNNER_TEMP 'innosetup-5.6.1-unicode.exe'
+          $compilerDir = Join-Path $env:RUNNER_TEMP 'inno-5.6.1'
+          Invoke-WebRequest -Uri 'https://files.jrsoftware.org/is/5/innosetup-5.6.1-unicode.exe' -OutFile $download
+          $expected = '27d49e9bc769e9d1b214c153011978db90dc01c2acd1ddcd9ed7b3fe3b96b538'
+          if ((Get-FileHash $download -Algorithm SHA256).Hash -ne $expected) {
+            throw 'Inno Setup download checksum mismatch.'
+          }
+          $process = Start-Process -FilePath $download -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=$compilerDir"
+          ) -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Inno Setup installation failed: $($process.ExitCode)" }
+          $iscc = Join-Path $compilerDir 'ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc)) { throw 'ISCC.exe is missing.' }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+      - name: Compile the installer kit
+        shell: pwsh
+        run: |
+          $kit = Join-Path $env:RUNNER_TEMP 'lunacatalog-kit'
+          Expand-Archive -LiteralPath 'archives/LunaCatalog-XP-x86-installer-kit.zip' -DestinationPath $kit
+          & $env:ISCC (Join-Path $kit 'installer/LunaCatalog.iss')
+          if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed: $LASTEXITCODE" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item -LiteralPath (Join-Path $kit 'bin/LunaCatalog-XP-x86-Setup.exe') -Destination dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lunacatalog-installer
+          path: dist/LunaCatalog-XP-x86-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish GitHub release
+    needs: [build, installer]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lunacatalog-archives
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: lunacatalog-installer
+          path: dist
+      - name: Publish release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=(
+            dist/LunaCatalog-Windows-x86.zip
+            dist/LunaCatalog-XP-x86-installer-kit.zip
+            dist/LunaCatalog-XP-x86-Setup.exe
+          )
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --title "LunaCatalog ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
