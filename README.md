@@ -32,6 +32,21 @@ HTTPS uses the Windows certificate stores by default. In Settings → Server, yo
 
 Use **Settings → Updates** to choose LunaStore or GitHub and enable startup checks. **Tools → Check for updates** starts a manual check. When you accept an update, the client downloads the installer, verifies it, and closes to let the installer run.
 
+## Automated releases on GitHub
+
+The [release workflow](.github/workflows/release.yml) builds the x86 client, recompiles both CHM help files, downloads and verifies the current Mozilla CA bundle, creates both ZIP archives and compiles the installer with Inno Setup 5.6.1 Unicode. It uses the repository's existing [XP libcurl runtime](third_party/curl/xp-runtime-8.20.0.zip), including its license notices and compatibility patches.
+
+For a test build, open **Actions → Build LunaCatalog release → Run workflow**. The ZIP archives and installer appear as workflow artifacts. For a public release, update the version in the source files and installer script, commit the changes, and push a matching tag, for example:
+
+```bash
+git tag v1.5
+git push origin v1.5
+```
+
+The tag starts the same build and publishes the three files to GitHub Releases after both build jobs succeed. The tag must match the EXE and installer versions.
+
+To create the two archives locally, build the executable and CHM files, place a current `cacert.pem` in `bin/`, then run `python3 scripts/package-release.py`. The script stages the bundled XP libcurl runtime and generates the portable ZIP and installer kit.
+
 ## Build directly on Windows
 
 For a single PowerShell command that builds the client, libcurl, OpenSSL, and zlib, see [Build LunaCatalog and its libraries on Windows](BUILD-WINDOWS.md).

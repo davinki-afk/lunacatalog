@@ -1,0 +1,5 @@
+/bin/
+/obj/
+/curl.exe
+/curl-ca-bundle.crt
+*.user
