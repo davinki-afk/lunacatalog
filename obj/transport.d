@@ -1,4 +1,5 @@
 obj/transport.o: src/transport.cpp src/transport.h src/localization.h \
+ src/../res/version.h \
  /tmp/luna-curl-headers/curl-8.20.0/include/curl/curl.h \
  /tmp/luna-curl-headers/curl-8.20.0/include/curl/curlver.h \
  /tmp/luna-curl-headers/curl-8.20.0/include/curl/system.h \
@@ -12,6 +13,7 @@ obj/transport.o: src/transport.cpp src/transport.h src/localization.h \
  /tmp/luna-curl-headers/curl-8.20.0/include/curl/mprintf.h
 src/transport.h:
 src/localization.h:
+src/../res/version.h:
 /tmp/luna-curl-headers/curl-8.20.0/include/curl/curl.h:
 /tmp/luna-curl-headers/curl-8.20.0/include/curl/curlver.h:
 /tmp/luna-curl-headers/curl-8.20.0/include/curl/system.h:

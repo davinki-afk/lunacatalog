@@ -1,7 +1,7 @@
 ; Compile with Inno Setup 5.6.1 Unicode to retain Windows XP support.
 ; The installer kit already contains the payload under bin\installer-files.
 #define AppName "LunaCatalog"
-#define AppVersion "1.2"
+#define AppVersion "1.3"
 #define AppPublisher "Nordy"
 #define AppExe "LunaCatalog.exe"
 #define CurlDll "libcurl.dll"

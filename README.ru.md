@@ -1,6 +1,12 @@
-# LunaCatalog
+# LunaCatalog 1.3
 
 LunaCatalog — нативный клиент [LunaStore](https://lunastore.app/) для **Windows XP SP3 (x86)**. В нём можно искать приложения, читать отзывы, выбирать дистрибуции и управлять загрузками. [English README](README.md)
+
+## Авторы
+
+- Создатель и автор иконки — **Nordy**
+- Помощь в адаптации иконки — **Daniel Myslivets**
+- Создано при ассистировании **GPT-6.2 Sol**
 
 Распакуйте ZIP целиком и запустите `LunaCatalog.exe`. Рядом с ним должна лежать комплектная 32-битная `libcurl.dll`. HTTPS использует системное хранилище сертификатов Windows.
 

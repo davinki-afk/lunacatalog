@@ -602,7 +602,7 @@ public:
         const auto height = (std::min)(Px(666), static_cast<int>(work.bottom - work.top) - Px(12));
         const int x = (work.left + work.right - width) / 2;
         const int y = (work.top + work.bottom - height) / 2;
-        auto window = CreateWindowExW(0, type.lpszClassName, L"LunaCatalog",
+        auto window = CreateWindowExW(0, type.lpszClassName, L"LunaCatalog " LUNACATALOG_VERSION_TEXT,
                                      WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x,
                                      y, width, height, nullptr, nullptr, instance_, this);
         if (window) {
@@ -11163,7 +11163,9 @@ private:
             OpenHelp();
             break;
         case About:
-            ShellAboutA(window_, "LunaCatalog", "LunaStore catalog client for Windows XP", windowIcon_);
+            ShellAboutW(window_, L"LunaCatalog " LUNACATALOG_VERSION_TEXT,
+                        Tr(L"Клиент каталога LunaStore для Windows XP", L"LunaStore catalog client for Windows XP"),
+                        windowIcon_);
             break;
         case Exit:
             SendMessageW(window_, WM_CLOSE, 0, 0);

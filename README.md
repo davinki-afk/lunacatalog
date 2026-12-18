@@ -1,8 +1,14 @@
-# LunaCatalog
+# LunaCatalog 1.3
 
 LunaCatalog is a native desktop client for [LunaStore](https://lunastore.app/). It targets **Windows XP SP3 (32-bit x86)** and lets you browse the catalog, read reviews, choose compatible releases, and manage downloads from one window.
 
 [Русская версия](README.ru.md)
+
+## Credits
+
+- Creator and icon design — **Nordy**
+- Assistance with icon adaptation — **Daniel Myslivets**
+- Created with the assistance of **GPT-6.2 Sol**
 
 ## Run LunaCatalog
 

@@ -1,5 +1,6 @@
 #include "transport.h"
 #include "localization.h"
+#include "../res/version.h"
 
 #include <objbase.h>
 #include <curl/curl.h>
@@ -489,7 +490,7 @@ Http::Response Http::Fetch(const std::wstring& url, DWORD limit, HANDLE output,
     set(CURLOPT_CONNECTTIMEOUT, 12L);
     set(CURLOPT_LOW_SPEED_LIMIT, 1L);
     set(CURLOPT_LOW_SPEED_TIME, 30L);
-    set(CURLOPT_USERAGENT, "LunaCatalog/0.1");
+    set(CURLOPT_USERAGENT, "LunaCatalog/" LUNACATALOG_VERSION_ASCII);
     set(CURLOPT_HTTPHEADER, headers.get());
     set(CURLOPT_HEADERFUNCTION, &CurlTransfer::Header);
     set(CURLOPT_HEADERDATA, &state);
