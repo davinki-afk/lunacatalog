@@ -39,16 +39,23 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-mingw-w64-i686-posix g++-mingw-w64-i686-posix binutils-mingw-w64-i686 fp-utils
-      - name: Extract curl headers
-        run: |
-          tar -xf third_party/curl/curl-8.20.0.tar.xz -C "$RUNNER_TEMP" curl-8.20.0/include
+          sudo apt-get install -y binutils-mingw-w64-i686 fp-utils
       - name: Build both help files
         run: python3 scripts/build-help.py
-      - name: Compile LunaCatalog
+      # Ubuntu MinGW can introduce Vista-era imports through its static runtime.
+      - name: Compile LunaCatalog with Arch MinGW and system MSVCRT
         run: |
-          make clean
-          make -j"$(nproc)" CC=i686-w64-mingw32-gcc-posix CXX=i686-w64-mingw32-g++-posix CURL_INCLUDE="$RUNNER_TEMP/curl-8.20.0/include"
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace \
+            --env BUILD_UID="$(id -u)" --env BUILD_GID="$(id -g)" \
+            archlinux:base-devel bash -euc '
+              pacman -Syu --noconfirm --needed mingw-w64-gcc
+              tar -xf third_party/curl/curl-8.20.0.tar.xz -C /tmp curl-8.20.0/include
+              trap '\''chown -R "$BUILD_UID:$BUILD_GID" obj bin'\'' EXIT
+              make clean
+              make -j"$(nproc)" ARCH_MSVCRT=1 CURL_INCLUDE=/tmp/curl-8.20.0/include
+            '
       - name: Download current Mozilla CA bundle
         run: |
           mkdir -p bin
@@ -73,6 +80,10 @@ jobs:
             grep -qi 'DLL Name: msvcrt.dll' <<< "$imports"
             if grep -qiE 'DLL Name: (api-ms-win-crt-|ucrtbase\.dll)' <<< "$imports"; then
               echo "Unexpected UCRT dependency: $binary" >&2
+              exit 1
+            fi
+            if grep -iE '[[:space:]](GetTickCount64|GetSystemTimePreciseAsFileTime|InitializeCriticalSectionEx|InitializeConditionVariable|SleepConditionVariable(CS|SRW)|Wake(All)?ConditionVariable|InitializeSRWLock|AcquireSRWLock(Exclusive|Shared)|ReleaseSRWLock(Exclusive|Shared)|TryAcquireSRWLock(Exclusive|Shared)|Fls(Alloc|Free|GetValue|SetValue)|GetThreadId|GetCurrentProcessorNumber|GetLogicalProcessorInformationEx|SetThreadStackGuarantee|CancelIoEx|GetFinalPathNameByHandle[AW]|GetFileInformationByHandleEx|SetFileInformationByHandle|GetSystemTimeAdjustmentPrecise|WaitOnAddress|WakeByAddress(All|Single))([[:space:]]|$)' <<< "$imports"; then
+              echo "Unexpected API unavailable on Windows XP: $binary" >&2
               exit 1
             fi
           done
