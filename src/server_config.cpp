@@ -126,6 +126,23 @@ bool ParseServerConfig(const std::wstring& api, const std::wstring& website, Ser
     return true;
 }
 
+bool ParseProxyConfig(ProxyType type, const std::wstring& address, ServerConfig& config) {
+    if (type == ProxyType::Automatic || type == ProxyType::Direct) {
+        config.proxyType = type;
+        config.proxyAddress.clear();
+        return true;
+    }
+    if (type != ProxyType::Http && type != ProxyType::Socks5) return false;
+    const auto value = Trim(address);
+    if (value.empty() || value.find_first_of(L"/\\@?# \t\r\n") != std::wstring::npos) return false;
+    const auto portStart = value.front() == L'[' ? value.find(L':', value.find(L']')) : value.find(L':');
+    if (portStart == std::wstring::npos || portStart + 1 == value.size() ||
+        HttpRoot(L"http://" + value).empty()) return false;
+    config.proxyType = type;
+    config.proxyAddress = value;
+    return true;
+}
+
 ServerConfig ReadServerConfig() {
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, SettingsKey, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return {};
@@ -147,8 +164,15 @@ ServerConfig ReadServerConfig() {
         const auto native = value.substr(second + 1, third - second - 1);
         if (native != L"0" && native != L"1") return {};
         config.nativeCa = native == L"1";
-        config.caFile = value.substr(third + 1);
+        const auto fourth = value.find(L'\n', third + 1);
+        config.caFile = value.substr(third + 1, fourth - third - 1);
         if (!config.HasValidCertificateSettings()) return {};
+        if (fourth != std::wstring::npos) {
+            const auto fifth = value.find(L'\n', fourth + 1);
+            const auto type = value.substr(fourth + 1, fifth - fourth - 1);
+            if (fifth != std::wstring::npos && type.size() == 1 && type[0] >= L'0' && type[0] <= L'3')
+                ParseProxyConfig(static_cast<ProxyType>(type[0] - L'0'), value.substr(fifth + 1), config);
+        }
     }
     return config;
 }
@@ -158,7 +182,8 @@ bool SaveServerConfig(const ServerConfig& config) {
     if (RegCreateKeyExW(HKEY_CURRENT_USER, SettingsKey, 0, nullptr, 0, KEY_SET_VALUE,
                         nullptr, &key, nullptr) != ERROR_SUCCESS) return false;
     const auto text = config.api + L"\n" + config.website + L"\n" +
-        (config.nativeCa ? L"1" : L"0") + L"\n" + config.caFile;
+        (config.nativeCa ? L"1" : L"0") + L"\n" + config.caFile + L"\n" +
+        std::to_wstring(static_cast<int>(config.proxyType)) + L"\n" + config.proxyAddress;
     const auto status = RegSetValueExW(key, ServerValue, 0, REG_SZ, reinterpret_cast<const BYTE*>(text.c_str()),
                                        static_cast<DWORD>((text.size() + 1) * sizeof(wchar_t)));
     RegCloseKey(key);

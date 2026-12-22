@@ -9513,20 +9513,30 @@ private:
         UpdateCacheOptimization();
     }
 
+    static ProxyType SelectedProxyType(HWND page) {
+        return static_cast<ProxyType>(SendDlgItemMessageW(page, IDC_SERVER_PROXY_TYPE, CB_GETCURSEL, 0, 0));
+    }
+
+    static void UpdateProxyFields(HWND page) {
+        const auto type = SelectedProxyType(page);
+        SetEnabled(GetDlgItem(page, IDC_SERVER_PROXY_ADDRESS), type == ProxyType::Http || type == ProxyType::Socks5);
+    }
+
     static bool ReadServerFields(HWND page, ServerConfig& config) {
         config.nativeCa = IsDlgButtonChecked(page, IDC_SERVER_NATIVE_CA) == BST_CHECKED;
         config.caFile = ControlText(GetDlgItem(page, IDC_SERVER_CA_FILE));
         return config.caFile.find_first_of(L"\r\n") == std::wstring::npos &&
             ParseServerConfig(ControlText(GetDlgItem(page, IDC_SERVER_API)),
                               ControlText(GetDlgItem(page, IDC_SERVER_WEBSITE)), config) &&
-            config.HasValidCertificateSettings();
+            config.HasValidCertificateSettings() &&
+            ParseProxyConfig(SelectedProxyType(page), ControlText(GetDlgItem(page, IDC_SERVER_PROXY_ADDRESS)), config);
     }
 
     void CheckSettingsServer(HWND page) {
         ServerConfig candidate;
         if (!ReadServerFields(page, candidate)) {
             SetDlgItemTextW(page, IDC_SERVER_STATUS,
-                            Tr(L"Проверьте адреса HTTP/HTTPS и настройки сертификатов.", L"Check the HTTP/HTTPS addresses and certificate settings."));
+                            Tr(L"Проверьте адреса сервера, сертификаты и прокси (хост:порт).", L"Check server addresses, certificates and proxy (host:port)."));
             SetFocus(GetDlgItem(page, IDC_SERVER_API));
             return;
         }
@@ -9551,6 +9561,9 @@ private:
         SetDlgItemTextW(page, IDC_SERVER_WEBSITE, config.website.c_str());
         CheckDlgButton(page, IDC_SERVER_NATIVE_CA, config.nativeCa ? BST_CHECKED : BST_UNCHECKED);
         SetDlgItemTextW(page, IDC_SERVER_CA_FILE, config.caFile.c_str());
+        SendDlgItemMessageW(page, IDC_SERVER_PROXY_TYPE, CB_SETCURSEL, static_cast<WPARAM>(config.proxyType), 0);
+        SetDlgItemTextW(page, IDC_SERVER_PROXY_ADDRESS, config.proxyAddress.c_str());
+        UpdateProxyFields(page);
     }
 
     static DWORD SelectedSearchFields(HWND page) {
@@ -9590,6 +9603,7 @@ private:
             case IDC_SERVER_API:
             case IDC_SERVER_WEBSITE:
             case IDC_SERVER_CA_FILE:
+            case IDC_SERVER_PROXY_ADDRESS:
                 if (HIWORD(wParam) == EN_CHANGE)
                     return SendMessageW(GetParent(page), message, wParam, lParam);
                 break;
@@ -9603,6 +9617,7 @@ private:
             case IDC_CACHE_COLLECTIONS:
             case IDC_CACHE_USERS:
             case IDC_UPDATE_SOURCE:
+            case IDC_SERVER_PROXY_TYPE:
                 if (HIWORD(wParam) == CBN_SELCHANGE)
                     return SendMessageW(GetParent(page), message, wParam, lParam);
                 break;
@@ -9644,6 +9659,8 @@ private:
         SetDlgItemTextW(server, IDC_SERVER_NATIVE_CA, L"Use Windows trusted root certificates");
         SetDlgItemTextW(server, IDC_SERVER_CA_LABEL, L"Root certificate file (PEM, optional)");
         SetDlgItemTextW(server, IDC_SERVER_CA_BROWSE, L"Browse…");
+        SetDlgItemTextW(server, IDC_SERVER_PROXY_TYPE_LABEL, L"Proxy type");
+        SetDlgItemTextW(server, IDC_SERVER_PROXY_ADDRESS_LABEL, L"Proxy address (host:port)");
         SetDlgItemTextW(server, IDC_SERVER_CHECK, L"Check API");
         SetDlgItemTextW(server, IDC_SERVER_DEFAULT, L"Restore defaults");
         SetDlgItemTextW(server, IDC_SERVER_RESTART, L"Server changes take effect after restart.");
@@ -9683,6 +9700,9 @@ private:
                    ControlText(GetDlgItem(settings.pages[4], IDC_SERVER_WEBSITE)) != settings.server.website ||
                    ControlText(GetDlgItem(settings.pages[4], IDC_SERVER_CA_FILE)) != settings.server.caFile ||
                    (IsDlgButtonChecked(settings.pages[4], IDC_SERVER_NATIVE_CA) == BST_CHECKED) != settings.server.nativeCa ||
+                   SelectedProxyType(settings.pages[4]) != settings.server.proxyType ||
+                   ((SelectedProxyType(settings.pages[4]) == ProxyType::Http || SelectedProxyType(settings.pages[4]) == ProxyType::Socks5) &&
+                    ControlText(GetDlgItem(settings.pages[4], IDC_SERVER_PROXY_ADDRESS)) != settings.server.proxyAddress) ||
                    LanguageSettingsChanged(SelectedLanguages(settings.pages[0], settings.window.languagePreferences_),
                                            settings.window.languagePreferences_));
     }
@@ -9770,6 +9790,9 @@ private:
             for (const int field : {IDC_SERVER_API, IDC_SERVER_WEBSITE})
                 SendDlgItemMessageW(self.serverSettingsPage_, field, EM_SETLIMITTEXT, 512, 0);
             SendDlgItemMessageW(self.serverSettingsPage_, IDC_SERVER_CA_FILE, EM_SETLIMITTEXT, 2048, 0);
+            SendDlgItemMessageW(self.serverSettingsPage_, IDC_SERVER_PROXY_ADDRESS, EM_SETLIMITTEXT, 500, 0);
+            for (const auto* label : {Tr(L"Автоматически", L"Automatic"), Tr(L"Без прокси", L"No proxy"), L"HTTP", L"SOCKS5"})
+                SendDlgItemMessageW(self.serverSettingsPage_, IDC_SERVER_PROXY_TYPE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
             SetServerFields(self.serverSettingsPage_, settings.server);
             const auto updatePage = settings.pages[5];
             const auto updateSource = GetDlgItem(updatePage, IDC_UPDATE_SOURCE);
@@ -9869,7 +9892,10 @@ private:
         case IDC_SERVER_WEBSITE:
         case IDC_SERVER_CA_FILE:
         case IDC_SERVER_NATIVE_CA:
+        case IDC_SERVER_PROXY_TYPE:
+        case IDC_SERVER_PROXY_ADDRESS:
             Stop(settings->window.serverCheckJob_);
+            UpdateProxyFields(settings->pages[4]);
             SetEnabled(GetDlgItem(settings->pages[4], IDC_SERVER_CHECK), true);
             SetDlgItemTextW(settings->pages[4], IDC_SERVER_STATUS, L"");
             UpdateSettingsApply(dialog, *settings);
@@ -9904,7 +9930,7 @@ private:
                 TabCtrl_SetCurSel(GetDlgItem(dialog, IDC_SETTINGS_TABS), 4);
                 ShowSettingsPage(dialog, *settings);
                 SetDlgItemTextW(serverPage, IDC_SERVER_STATUS,
-                                Tr(L"Проверьте адреса HTTP/HTTPS и настройки сертификатов.", L"Check the HTTP/HTTPS addresses and certificate settings."));
+                                Tr(L"Проверьте адреса сервера, сертификаты и прокси (хост:порт).", L"Check server addresses, certificates and proxy (host:port)."));
                 return TRUE;
             }
             wchar_t path[MAX_PATH] = {};

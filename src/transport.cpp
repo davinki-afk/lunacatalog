@@ -474,6 +474,14 @@ Http::Response Http::Fetch(const std::wstring& url, DWORD limit, HANDLE output,
             throw std::wstring(Tr(L"Не удалось настроить запрос libcurl.", L"Could not configure the libcurl request."));
     };
     set(CURLOPT_URL, ToUtf8(url).c_str());
+    if (server_.proxyType == ProxyType::Direct) {
+        set(CURLOPT_PROXY, "");
+    } else if (server_.proxyType == ProxyType::Http || server_.proxyType == ProxyType::Socks5) {
+        set(CURLOPT_PROXY, ToUtf8(server_.proxyAddress).c_str());
+        set(CURLOPT_PROXYTYPE, static_cast<long>(server_.proxyType == ProxyType::Http ?
+            CURLPROXY_HTTP : CURLPROXY_SOCKS5_HOSTNAME));
+        set(CURLOPT_NOPROXY, "");
+    }
     const bool plainHttp = _wcsnicmp(url.c_str(), L"http://", 7) == 0;
     const char* protocols = plainHttp ? "http,https" : "https";
     set(CURLOPT_PROTOCOLS_STR, protocols);
