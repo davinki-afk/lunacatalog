@@ -496,7 +496,7 @@ Http::Response Http::Fetch(const std::wstring& url, DWORD limit, HANDLE output,
     set(CURLOPT_SSL_OPTIONS, static_cast<long>((server_.nativeCa ? CURLSSLOPT_NATIVE_CA : 0) | CURLSSLOPT_NO_PARTIALCHAIN));
     set(CURLOPT_CAINFO, static_cast<const char*>(nullptr));
     set(CURLOPT_CAPATH, static_cast<const char*>(nullptr));
-    if (!server_.caFile.empty()) {
+    if (!server_.nativeCa && !server_.caFile.empty()) {
         Handle certificate(CreateFileW(server_.caFile.c_str(), GENERIC_READ, FILE_SHARE_READ,
                                        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
         if (!certificate)

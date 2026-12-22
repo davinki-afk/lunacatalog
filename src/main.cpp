@@ -9517,7 +9517,10 @@ private:
         return static_cast<ProxyType>(SendDlgItemMessageW(page, IDC_SERVER_PROXY_TYPE, CB_GETCURSEL, 0, 0));
     }
 
-    static void UpdateProxyFields(HWND page) {
+    static void UpdateServerControls(HWND page) {
+        const bool customCa = IsDlgButtonChecked(page, IDC_SERVER_NATIVE_CA) != BST_CHECKED;
+        for (const int control : {IDC_SERVER_CA_LABEL, IDC_SERVER_CA_FILE, IDC_SERVER_CA_BROWSE})
+            SetEnabled(GetDlgItem(page, control), customCa);
         const auto type = SelectedProxyType(page);
         SetEnabled(GetDlgItem(page, IDC_SERVER_PROXY_ADDRESS), type == ProxyType::Http || type == ProxyType::Socks5);
     }
@@ -9563,7 +9566,7 @@ private:
         SetDlgItemTextW(page, IDC_SERVER_CA_FILE, config.caFile.c_str());
         SendDlgItemMessageW(page, IDC_SERVER_PROXY_TYPE, CB_SETCURSEL, static_cast<WPARAM>(config.proxyType), 0);
         SetDlgItemTextW(page, IDC_SERVER_PROXY_ADDRESS, config.proxyAddress.c_str());
-        UpdateProxyFields(page);
+        UpdateServerControls(page);
     }
 
     static DWORD SelectedSearchFields(HWND page) {
@@ -9895,12 +9898,13 @@ private:
         case IDC_SERVER_PROXY_TYPE:
         case IDC_SERVER_PROXY_ADDRESS:
             Stop(settings->window.serverCheckJob_);
-            UpdateProxyFields(settings->pages[4]);
+            UpdateServerControls(settings->pages[4]);
             SetEnabled(GetDlgItem(settings->pages[4], IDC_SERVER_CHECK), true);
             SetDlgItemTextW(settings->pages[4], IDC_SERVER_STATUS, L"");
             UpdateSettingsApply(dialog, *settings);
             return TRUE;
         case IDC_SERVER_CA_BROWSE: {
+            if (IsDlgButtonChecked(settings->pages[4], IDC_SERVER_NATIVE_CA) == BST_CHECKED) return TRUE;
             wchar_t path[2049] = {};
             OPENFILENAMEW options{};
             options.lStructSize = sizeof(options);

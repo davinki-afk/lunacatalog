@@ -1,4 +1,4 @@
-# LunaCatalog 1.4
+# LunaCatalog 1.5
 
 LunaCatalog is a native desktop client for [LunaStore](https://lunastore.app/). It targets **Windows XP SP3 (32-bit x86)** and lets you browse the catalog, read reviews, choose compatible releases, and manage downloads from one window.
 
@@ -16,7 +16,7 @@ Extract the complete portable ZIP to a folder and run `LunaCatalog.exe`. Keep th
 
 Open **Help → Help contents** or press **F1** for the built-in Windows HTML Help guide. Keep both `LunaCatalog-ru.chm` and `LunaCatalog-en.chm` next to the executable.
 
-HTTPS uses the Windows certificate stores by default. In Settings → Server, you can also select a PEM file containing trusted CA certificates, with or without the Windows trusted roots. HTTPS checks the certificate chain and hostname. The computer needs a correct date and time. The client loads libcurl directly. The release includes `cacert.pem`, a [Mozilla public root CA bundle from curl](https://curl.se/docs/caextract.html), which can be selected in the Server tab if the Windows trust store is outdated. Private or internal CA certificates must be provided separately.
+HTTPS uses the Windows certificate stores by default. In Settings → Server, clear the Windows trusted roots option to select a PEM file containing trusted CA certificates. HTTPS checks the certificate chain and hostname. The computer needs a correct date and time. The client loads libcurl directly. The release includes `cacert.pem`, a [Mozilla public root CA bundle from curl](https://curl.se/docs/caextract.html), which can be selected in the Server tab if the Windows trust store is outdated. Private or internal CA certificates must be provided separately.
 
 ## Features
 

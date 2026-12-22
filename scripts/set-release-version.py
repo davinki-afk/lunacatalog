@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Set the application, manifest and installer versions before a release build."""
+"""Set the application, manifest, installer and documentation versions before a release build."""
 
 import argparse
 from pathlib import Path
@@ -36,6 +36,10 @@ def main():
             (r'^#define AppVersion "[^"]+"$', f'#define AppVersion "{version}"'),
             (r"^VersionInfoVersion=.+$", f"VersionInfoVersion={numeric_version}"),
         ),
+        "README.md": ((r"^# LunaCatalog [\d.]+$", f"# LunaCatalog {version}"),),
+        "README.ru.md": ((r"^# LunaCatalog [\d.]+$", f"# LunaCatalog {version}"),),
+        "help/en/LunaCatalog.hhp": ((r"^Title=LunaCatalog [\d.]+$", f"Title=LunaCatalog {version}"),),
+        "help/ru/LunaCatalog.hhp": ((r"^Title=LunaCatalog [\d.]+$", f"Title=LunaCatalog {version}"),),
     }
     updated = {}
     for filename, rules in replacements.items():
