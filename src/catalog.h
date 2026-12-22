@@ -29,6 +29,11 @@ struct Review {
     int authorId = 0;
 };
 
+struct AppBadge {
+    std::wstring text;
+    COLORREF background, foreground, border;
+};
+
 struct App {
     int id = 0;
     std::wstring title, author, version, platforms, description, requirements, icon, slogan;
@@ -41,6 +46,7 @@ struct App {
     int reviewCount = -1;
     bool reviewsUnavailable = false, allowReviews = true;
     std::vector<Review> reviews;
+    std::vector<AppBadge> badges;
 };
 
 struct HomeSection {

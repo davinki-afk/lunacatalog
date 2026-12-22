@@ -698,8 +698,39 @@ bool Store::DeleteReview(int id, AccountSession& session, const Transfer& transf
 
 namespace {
 
+COLORREF BadgeColor(const std::wstring& color, COLORREF fallback) {
+    if (color.size() != 7 || color.front() != L'#' ||
+        color.find_first_not_of(L"0123456789abcdefABCDEF", 1) != std::wstring::npos)
+        return fallback;
+    const auto value = std::stoul(color.substr(1), nullptr, 16);
+    return RGB((value >> 16) & 255, (value >> 8) & 255, value & 255);
+}
+
 App ReadDetailedApp(const Json& data) {
     auto app = ReadApp(data);
+    const auto badges = data.find("badges");
+    if (badges != data.end() && badges->is_array()) {
+        for (const auto& item : *badges) {
+            if (!item.is_object()) continue;
+            auto name = String(item, "name");
+            if (name.empty()) continue;
+            const auto style = String(item, "predefined_style");
+            if (style == L"editor_choice")
+                app.badges.push_back({name, RGB(41, 101, 175), RGB(255, 255, 255), RGB(23, 73, 135)});
+            else if (style == L"verified")
+                app.badges.push_back({name, RGB(95, 163, 89), RGB(255, 255, 255), RGB(0, 96, 0)});
+            else if (style == L"exclusive")
+                app.badges.push_back({name, RGB(192, 0, 0), RGB(255, 255, 255), RGB(128, 0, 0)});
+            else {
+                const auto iconText = String(item, "icon_text");
+                if (!iconText.empty()) name = iconText + L" " + name;
+                app.badges.push_back({name,
+                    BadgeColor(String(item, "bg_color"), GetSysColor(COLOR_BTNFACE)),
+                    BadgeColor(String(item, "text_color"), GetSysColor(COLOR_BTNTEXT)),
+                    BadgeColor(String(item, "border_color"), GetSysColor(COLOR_BTNSHADOW))});
+            }
+        }
+    }
     app.developerSite = String(data, "developer_site");
     const auto screenshots = data.find("screenshot_urls");
     if (screenshots != data.end() && screenshots->is_array()) {

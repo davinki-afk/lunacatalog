@@ -6867,6 +6867,19 @@ private:
         descriptionWidth_ = width;
 
         screenshotsTop_ = Px(133);
+        badgeRects_.clear();
+        if (!app_.badges.empty()) {
+            const auto dc = GetDC(detailPanel_);
+            for (const auto& badge : app_.badges) {
+                const int textWidth = (std::max)(1, right - Px(14));
+                const int textHeight = dc ? MeasurePaneText(dc, bold_, textWidth, badge.text) : Px(16);
+                const int height = (std::max)(Px(26), textHeight + Px(10));
+                badgeRects_.push_back({0, screenshotsTop_, right, screenshotsTop_ + height});
+                screenshotsTop_ += height;
+            }
+            if (dc) ReleaseDC(detailPanel_, dc);
+            screenshotsTop_ += left;
+        }
         int nextTop = screenshotsTop_;
         screenshotRects_.clear();
         if (!screenshots_.empty()) {
@@ -7479,6 +7492,20 @@ private:
         const RECT header = {0, -scroll, edge, Px(124) - scroll};
         RECT visible = {};
         if (IntersectRect(&visible, &dirty, &header)) DrawDetailHeader(dc, edge, scroll);
+
+        for (size_t i = 0; i < badgeRects_.size(); ++i) {
+            auto box = badgeRects_[i];
+            OffsetRect(&box, 0, -scroll);
+            if (!RectVisible(dc, &box)) continue;
+            const auto& badge = app_.badges[i];
+            const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+            SetDCBrushColor(dc, highContrast_ ? GetSysColor(COLOR_WINDOW) : badge.background);
+            FillRect(dc, &box, brush);
+            SetDCBrushColor(dc, highContrast_ ? textColor : badge.border);
+            FrameRect(dc, &box, brush);
+            InflateRect(&box, -Px(7), -Px(5));
+            TextAt(dc, bold_, highContrast_ ? textColor : badge.foreground, box, badge.text, PaneTextFlags);
+        }
 
         if (!screenshotRects_.empty()) {
             section(screenshotsTop_, Tr(L"Скриншоты", L"Screenshots"));
@@ -11291,6 +11318,7 @@ private:
     int detailScroll_ = 0, detailHeight_ = 0, detailWheel_ = 0;
     int descriptionWidth_ = -1;
     int screenshotsTop_ = 0, ratingTop_ = 0, reviewsTop_ = 0;
+    std::vector<RECT> badgeRects_;
     std::vector<RECT> reviewRects_;
     int reviewRating_ = 0, reviewRatingX_ = 0, reviewRatingY_ = 0, reviewFormY_ = 0;
     bool reviewDraftDirty_ = false, settingReviewText_ = false;
