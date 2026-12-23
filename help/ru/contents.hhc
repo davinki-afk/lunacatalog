@@ -17,7 +17,7 @@
 <li><object type="text/sitemap"><param name="Name" value="Аккаунт"><param name="Local" value="account.html"></object>
 <li><object type="text/sitemap"><param name="Name" value="Настройки"><param name="Local" value="settings.html"></object>
 <ul>
-<li><object type="text/sitemap"><param name="Name" value="Язык"><param name="Local" value="language.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Общие"><param name="Local" value="language.html"></object>
 <li><object type="text/sitemap"><param name="Name" value="Дистрибуции"><param name="Local" value="distributions.html"></object>
 <li><object type="text/sitemap"><param name="Name" value="Кэш"><param name="Local" value="cache.html"></object>
 <li><object type="text/sitemap"><param name="Name" value="Платформы"><param name="Local" value="platforms.html"></object>

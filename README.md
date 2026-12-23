@@ -1,4 +1,4 @@
-# LunaCatalog 1.5
+# LunaCatalog 1.5.2
 
 LunaCatalog is a native desktop client for [LunaStore](https://lunastore.app/). It targets **Windows XP SP3 (32-bit x86)** and lets you browse the catalog, read reviews, choose compatible releases, and manage downloads from one window.
 
@@ -23,12 +23,12 @@ HTTPS uses the supplied `cacert.pem`, a [Mozilla public root CA bundle from curl
 | Area | What you can do |
 | --- | --- |
 | Browse and search | Explore the home page, editor's picks, featured apps, and categories. Search by app name, filter by platform, and choose between Icons, List, Details, Details with larger icons, Explorer tiles, and LunaStore cards. |
-| App pages | See screenshots, formatted descriptions, requirements, ratings, reviews, and publisher profiles. Open the developer's website or copy the app link from the context menu. |
+| App pages | See screenshots, formatted descriptions, requirements, badges, ratings, reviews, and publisher profiles. Open the developer's website or copy the app link from the context menu. |
 | Releases and downloads | Choose a distribution by platform, version, or release date, and read its release notes. Start a download immediately or add it to a persistent queue. Pause, resume, cancel, retry, and open the download folder from the Downloads page. |
 | Handling downloaded files | Save files, open their folder, or follow the distribution type supplied by LunaStore. Executables and installers can run in sequence while later files download. For ZIP distributions with a configured entry point, LunaCatalog extracts the archive into a separate folder and launches that entry. A paused download resumes when the server accepts the saved range, otherwise it restarts. |
 | Account and reviews | Sign in with your LunaStore account, including a six-digit authenticator code when required. Set a star rating, write or update a review, and delete your own review directly from the app page. Sign-in survives restarts through a refresh token protected by Windows DPAPI for the current user. Signing out clears the stored token. |
 | Profiles and collections | Open publisher and reviewer profiles to see their avatar, bio, contacts, recent published apps, and public collections. **My collections** includes your private collections. Collection pages show creation and update dates and use your selected catalog view for their apps. The Notifications shortcut opens your inbox inside the client. |
-| Settings and offline browsing | Choose English or Russian for the interface and select the catalog language separately. Browse cached categories and app lists while offline. Configure cache retention and the download folder. The Server tab accepts a compatible HTTP or HTTPS instance and can check its API health using the selected certificates. For an HTTP API, the certificate file may be left blank and Windows trusted roots may be disabled. HTTP sends data, including account credentials, without transport encryption. Server changes take effect after restart. |
+| Settings and offline browsing | Choose English or Russian for the interface, select the catalog language separately, and pick a Windows XP or LunaStore loading indicator in General settings. Browse cached categories and app lists while offline. Configure cache retention and the download folder. The Server tab accepts a compatible HTTP or HTTPS instance, provides HTTP and SOCKS5 proxy settings, and can check API health using the selected certificates. HTTP sends data, including account credentials, without transport encryption. Server changes take effect after restart. |
 
 Use **Settings → Updates** to choose LunaStore or GitHub and enable startup checks. **Tools → Check for updates** starts a manual check. When you accept an update, the client downloads the installer, verifies it, and closes to let the installer run.
 
@@ -38,7 +38,7 @@ The [release workflow](.github/workflows/release.yml) builds the x86 client, rec
 
 Open **Actions → Build LunaCatalog release → Run workflow**, select the branch to build, and enter the desired version in `release_tag` (for example, `1.5` or `v1.5.2`). The workflow sets the version in the EXE, application manifest and installer, and publishes both ZIP archives and the installer. Versions may contain one to four numeric components (0–65535 each). The tag uses exactly the entered value. If it does not exist, GitHub creates it at the commit that was built. If the release already exists, its build files are updated using the selected branch. Leaving `release_tag` empty builds the source version and saves artifacts only.
 
-Pushing a numeric tag or publishing a release with a numeric tag in the GitHub interface also starts a build from that tag’s commit, using its version.
+Publishing a release with a numeric tag in the GitHub interface also starts a build from that tag’s commit, using its version. The build triggers are manual dispatch and release publication.
 
 To create the two archives locally, build the executable and CHM files, place a current `cacert.pem` in `bin/`, then run `python3 scripts/package-release.py`. The script stages the bundled XP libcurl runtime and generates the portable ZIP and installer kit.
 
@@ -125,6 +125,6 @@ The output is `bin\LunaCatalog-XP-x86-Setup.exe`. Setup requires administrator r
 | SQLite 3.50.4 | Compiled from the vendored amalgamation. Stores catalog data, cached media, and download history and queue entries under `%LOCALAPPDATA%\LunaCatalog`. Catalog lists are separated by language, and alternate instances use separate cache namespaces. |
 | nlohmann/json 3.12.0, MD4C, and miniz | Vendored JSON parser, Markdown parser for formatted descriptions, and ZIP reader for distributions. See [third_party](third_party/). |
 | Windows shell and theme assets | The Explorer-style sidebar reads the active theme's `ShellStyle.dll` where available and uses UxTheme and system fallbacks. Some toolbar and action art comes from Windows shell resources, including `shell32.dll`. |
-| Bundled artwork | [LunaCat.ico](LunaCat.ico) is the app and setup icon. [res/](res/) contains the Home and Downloads toolbar icons, download action icons, search arrows, the rating-star and account sprites, and the resource script. [installer/](installer/) contains the two setup wizard bitmaps. App icons, screenshots, banners, avatars, and collection previews come from the configured LunaStore instance. |
+| Bundled artwork | [LunaCat.ico](LunaCat.ico) is the app and setup icon. [res/](res/) contains the Home and Downloads toolbar icons, the animated menu indicator, download action icons, search arrows, the rating-star and account sprites, and the resource script. [installer/](installer/) contains the two setup wizard bitmaps. App icons, screenshots, banners, avatars, and collection previews come from the configured LunaStore instance. |
 
 Preserve the vendored license notices and the matching runtime's `legal/` and `patch/` directories when redistributing the release files.

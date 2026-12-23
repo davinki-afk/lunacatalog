@@ -10,7 +10,7 @@
 <h2>API address (HTTP/HTTPS)</h2>
 <p>Enter the API address of a compatible LunaStore v3 instance. The client supplies a missing HTTPS prefix and final v3 path automatically. For a server using unencrypted HTTP, explicitly enter an address such as <code>http://localhost:8080/v3/</code>.</p>
 <p>HTTP transfers catalog and account data without encryption. Images, downloads and other resources referenced by an HTTP API may still use HTTPS, which requires trusted certificates.</p>
-<h2>Website address (optional)</h2><p>This address is used when opening application pages in a browser and copying application links. The default API automatically uses the LunaStore website. For another server, enter the address of its web interface if available.</p>
+<h2>Website address (optional)</h2><p>This address is used when opening application pages in a browser and copying application links. The official LunaStore API automatically uses the LunaStore website when the API address starts with HTTP or HTTPS. For another server, enter the address of its web interface if available.</p>
 <h2>HTTPS certificates</h2>
 <p>HTTPS verifies both the certificate chain and the server hostname. The client automatically uses the supplied <code>cacert.pem</code> next to the executable. Settings &rarr; Server lets you control the trust sources.</p>
 <ul>
@@ -25,7 +25,15 @@
 <li>If the check succeeds, select Apply or OK and restart LunaCatalog.</li>
 </ol>
 <p>For a private HTTPS server whose certificate is signed by an internal CA, obtain the trusted CA certificate from its administrator. Select a PEM file containing that CA, or install the CA in the Windows Trusted Root Certification Authorities store and enable the Windows option. The supplied public bundle covers public CAs. Keep the selected file available at its saved path.</p>
+<h2>Proxy</h2>
+<p>The proxy setting applies to catalog requests, downloads and update checks.</p>
+<ul>
+<li><strong>Automatic</strong> is the default setting. libcurl uses any applicable proxy settings from the environment, such as <code>http_proxy</code>, <code>https_proxy</code> or <code>all_proxy</code>.</li>
+<li><strong>No proxy</strong> connects directly and ignores proxy environment variables.</li>
+<li><strong>HTTP</strong> and <strong>SOCKS5</strong> use the proxy specified in the address field. Enter a host and port, for example <code>127.0.0.1:8080</code> for HTTP or <code>127.0.0.1:1080</code> for SOCKS5. The SOCKS5 proxy resolves the destination hostname.</li>
+</ul>
+<p>The explicit proxy address accepts a host and port. Proxy authentication fields are unavailable. Use Check API to test the connection before applying the settings.</p>
 <h2>Applying changes</h2>
-<p>Select Check API to test the connection with the entered settings. The result appears below the fields. After checking, select Apply or OK and restart LunaCatalog. The client stores separate saved sessions and caches for different API addresses. Restore defaults returns the original addresses and certificate settings. Save these settings and restart again.</p>
+<p>Select Check API to test the connection with the entered settings. The result appears below the fields. After checking, select Apply or OK and restart LunaCatalog. The client stores separate saved sessions and caches for different API addresses. Restore defaults returns the original addresses, certificate settings and automatic proxy selection. Save these settings and restart again.</p>
 </body>
 </html>
