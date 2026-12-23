@@ -15,7 +15,6 @@ struct ServerConfig {
     std::wstring proxyAddress;
 
     bool AllowsHttp() const;
-    bool HasValidCertificateSettings() const;
 
     bool operator==(const ServerConfig& other) const {
         return api == other.api && website == other.website &&

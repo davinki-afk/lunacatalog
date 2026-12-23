@@ -496,16 +496,19 @@ Http::Response Http::Fetch(const std::wstring& url, DWORD limit, HANDLE output,
     set(CURLOPT_SSL_OPTIONS, static_cast<long>((server_.nativeCa ? CURLSSLOPT_NATIVE_CA : 0) | CURLSSLOPT_NO_PARTIALCHAIN));
     set(CURLOPT_CAINFO, static_cast<const char*>(nullptr));
     set(CURLOPT_CAPATH, static_cast<const char*>(nullptr));
-    if (!server_.nativeCa && !server_.caFile.empty()) {
-        Handle certificate(CreateFileW(server_.caFile.c_str(), GENERIC_READ, FILE_SHARE_READ,
-                                       nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-        if (!certificate)
-            throw std::wstring(Tr(L"Не удалось открыть файл сертификатов.", L"Could not open the certificate file."));
+    const bool customCa = !server_.nativeCa && !server_.caFile.empty();
+    const auto caFile = customCa ? server_.caFile : Join(directory_, L"cacert.pem");
+    Handle certificate(CreateFileW(caFile.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                                   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (!certificate && customCa)
+        throw std::wstring(Tr(L"Не удалось открыть файл сертификатов.", L"Could not open the certificate file."));
+    if (certificate) {
         auto pem = ReadFileContents(certificate.get(), 16 * 1024 * 1024);
         if (pem.empty())
             throw std::wstring(Tr(L"Файл сертификатов пуст.", L"The certificate file is empty."));
         curl_blob blob{&pem[0], pem.size(), CURL_BLOB_COPY};
         set(CURLOPT_CAINFO_BLOB, &blob);
+        certificate.reset();
     }
     set(CURLOPT_NOSIGNAL, 1L);
     set(CURLOPT_CONNECTTIMEOUT, 12L);

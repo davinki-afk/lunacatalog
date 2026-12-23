@@ -16,7 +16,7 @@ Extract the complete portable ZIP to a folder and run `LunaCatalog.exe`. Keep th
 
 Open **Help → Help contents** or press **F1** for the built-in Windows HTML Help guide. Keep both `LunaCatalog-ru.chm` and `LunaCatalog-en.chm` next to the executable.
 
-HTTPS uses the Windows certificate stores by default. In Settings → Server, clear the Windows trusted roots option to select a PEM file containing trusted CA certificates. HTTPS checks the certificate chain and hostname. The computer needs a correct date and time. The client loads libcurl directly. The release includes `cacert.pem`, a [Mozilla public root CA bundle from curl](https://curl.se/docs/caextract.html), which can be selected in the Server tab if the Windows trust store is outdated. Private or internal CA certificates must be provided separately.
+HTTPS uses the supplied `cacert.pem`, a [Mozilla public root CA bundle from curl](https://curl.se/docs/caextract.html), together with the Windows certificate stores by default. This also covers HTTPS resources referenced by an HTTP API. In Settings → Server, clear the Windows trusted roots option to use the supplied bundle alone or select your own PEM file. HTTPS checks the certificate chain and hostname. The computer needs a correct date and time. The client loads libcurl directly. Private or internal CA certificates must be provided separately.
 
 ## Features
 
@@ -124,7 +124,7 @@ The output is `bin\LunaCatalog-XP-x86-Setup.exe`. Setup requires administrator r
 | LunaStore API v3 and libcurl | The default API is `https://api.lunastore.app/v3/`. Related catalog data can be loaded together through the batch API. Images and distributions are fetched from the URLs supplied by the store. [LunaStore API documentation](https://docs.lunastore.app/en/api/v3/) |
 | SQLite 3.50.4 | Compiled from the vendored amalgamation. Stores catalog data, cached media, and download history and queue entries under `%LOCALAPPDATA%\LunaCatalog`. Catalog lists are separated by language, and alternate instances use separate cache namespaces. |
 | nlohmann/json 3.12.0, MD4C, and miniz | Vendored JSON parser, Markdown parser for formatted descriptions, and ZIP reader for distributions. See [third_party](third_party/). |
-| Windows shell and theme assets | The Explorer-style sidebar reads the active theme's `ShellStyle.dll` where available and uses UxTheme and system fallbacks. Some toolbar and action art comes from Windows shell resources, including `shell32.dll` and `shdocvw.dll`. |
-| Bundled artwork | [LunaCat.ico](LunaCat.ico) is the app and setup icon. [res/](res/) contains download icons, search arrows, the rating-star and account sprites, and the resource script. [installer/](installer/) contains the two setup wizard bitmaps. App icons, screenshots, banners, avatars, and collection previews come from the configured LunaStore instance. |
+| Windows shell and theme assets | The Explorer-style sidebar reads the active theme's `ShellStyle.dll` where available and uses UxTheme and system fallbacks. Some toolbar and action art comes from Windows shell resources, including `shell32.dll`. |
+| Bundled artwork | [LunaCat.ico](LunaCat.ico) is the app and setup icon. [res/](res/) contains the Home and Downloads toolbar icons, download action icons, search arrows, the rating-star and account sprites, and the resource script. [installer/](installer/) contains the two setup wizard bitmaps. App icons, screenshots, banners, avatars, and collection previews come from the configured LunaStore instance. |
 
 Preserve the vendored license notices and the matching runtime's `legal/` and `patch/` directories when redistributing the release files.

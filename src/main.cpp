@@ -40,12 +40,15 @@ using namespace luna;
 
 enum Control {
     Back = 100, Refresh, Open, Save, CancelDownload, Exit,
-    Categories, Tiles, Builds, ToggleCategories, ExplorerTiles, StoreCards, ViewMenu, Up, Forward, Home, Downloads, DownloadList, DownloadStop, DownloadRetry, DownloadFolder, Install, DeveloperSite, About, Settings, DownloadHistoryMenu, DownloadHistoryRemove, DownloadHistoryClear, QueueDistribution, DownloadStart, AddToDownloads, DownloadPause, CatalogSearch, RunCatalogSearch, CatalogIcons, CatalogList, CatalogDetails, CatalogDetailsLarge, CopyAppLink, Account, ReviewStars, ReviewTextEdit, ReviewSave, ReviewDelete, ReviewSignIn, MyProfile, Notifications, Collections, AddDefaultCollection, PickCollections, CheckUpdates, CheckUpdatesOnStartup, OpenInLunaStore, HelpContents
+    Categories, Tiles, Builds, ToggleCategories, ExplorerTiles, StoreCards, ViewMenu, Up, Forward, Home, Downloads, DownloadList, DownloadStop, DownloadRetry, DownloadFolder, Install, DeveloperSite, About, Settings, DownloadHistoryMenu, DownloadHistoryRemove, DownloadHistoryClear, QueueDistribution, DownloadStart, AddToDownloads, DownloadPause, CatalogSearch, RunCatalogSearch, CatalogIcons, CatalogList, CatalogDetails, CatalogDetailsLarge, CopyAppLink, Account, ReviewStars, ReviewTextEdit, ReviewSave, ReviewDelete, ReviewSignIn, MyProfile, Notifications, Collections, AddDefaultCollection, PickCollections, CheckUpdates, CheckUpdatesOnStartup, OpenInLunaStore, HelpContents, MenuHeightSpacer
 };
 
 constexpr UINT_PTR PollTimer = 1;
 constexpr UINT_PTR PaneTimer = 2;
 constexpr UINT_PTR CacheMaintenanceTimer = 4;
+constexpr UINT_PTR MenuFlagTimer = 5;
+constexpr int MenuFlagFrames = 50;
+constexpr UINT MenuFlagFrameTime = 40;
 constexpr int OffscreenDetailX = -32768;
 constexpr size_t ImageBatchSize = 8;
 constexpr UINT PaneTextFlags = DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL;
@@ -375,7 +378,7 @@ HICON ShellIcon(const wchar_t* name, DWORD attributes, bool small) {
     return info.hIcon;
 }
 
-void PaintBitmap(HDC dc, HBITMAP image, const RECT& rect, bool tinted = false) {
+void PaintBitmap(HDC dc, HBITMAP image, const RECT& rect, bool tinted = false, BYTE opacity = 255) {
     if (!image) return;
     BITMAP size = {};
     if (!GetObjectW(image, sizeof(size), &size)) return;
@@ -386,7 +389,7 @@ void PaintBitmap(HDC dc, HBITMAP image, const RECT& rect, bool tinted = false) {
             {1 - tint, 0, 0, 0, 0},
             {0, 1 - tint, 0, 0, 0},
             {0, 0, 1 - tint, 0, 0},
-            {0, 0, 0, 1, 0},
+            {0, 0, 0, opacity / 255.0f, 0},
             {tint * GetRValue(color) / 255, tint * GetGValue(color) / 255,
              tint * GetBValue(color) / 255, 0, 1}
         }};
@@ -403,7 +406,7 @@ void PaintBitmap(HDC dc, HBITMAP image, const RECT& rect, bool tinted = false) {
     if (!memory) return;
     const auto old = SelectObject(memory, image);
     if (old && old != HGDI_ERROR) {
-        const BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        const BLENDFUNCTION blend = {AC_SRC_OVER, 0, opacity, AC_SRC_ALPHA};
         AlphaBlend(dc, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
                    memory, 0, 0, size.bmWidth, size.bmHeight, blend);
         SelectObject(memory, old);
@@ -548,6 +551,7 @@ public:
         if (searchImages_) ImageList_Destroy(searchImages_);
         if (hotSearchImages_) ImageList_Destroy(hotSearchImages_);
         if (menuBackground_) DeleteObject(menuBackground_);
+        if (menuFlag_) DeleteObject(menuFlag_);
         if (appContextMenu_) DestroyMenu(appContextMenu_);
         if (historyContextMenu_) DestroyMenu(historyContextMenu_);
         if (windowIcon_) DestroyIcon(windowIcon_);
@@ -1001,11 +1005,30 @@ private:
             size.ptMinTrackSize.y = Px(495);
             return 0;
         }
+        case WM_NCHITTEST:
+            if (IsMenuFlagPoint(lParam)) return HTBORDER;
+            return DefWindowProcW(window_, message, wParam, lParam);
+        case WM_NCLBUTTONDOWN:
+        case WM_NCLBUTTONUP:
+        case WM_NCLBUTTONDBLCLK:
+        case WM_NCRBUTTONDOWN:
+        case WM_NCRBUTTONUP:
+        case WM_NCRBUTTONDBLCLK:
+            if (IsMenuFlagPoint(lParam)) return 0;
+            return DefWindowProcW(window_, message, wParam, lParam);
         case WM_NCPAINT:
+            return PaintNonClient(wParam, lParam);
+        case WM_MENUSELECT: {
+            const auto result = DefWindowProcW(window_, message, wParam, lParam);
+            if (reinterpret_cast<HMENU>(lParam) == GetMenu(window_) && LOWORD(wParam) == MenuHeightSpacer)
+                PaintBufferedMenuBar();
+            return result;
+        }
         case WM_NCACTIVATE:
+        case WM_ENTERMENULOOP:
         case WM_EXITMENULOOP: {
             const auto result = DefWindowProcW(window_, message, wParam, lParam);
-            PaintMenuJoin();
+            PaintBufferedMenuBar();
             return result;
         }
         case WM_THEMECHANGED:
@@ -1035,8 +1058,18 @@ private:
         case WM_PAINT:
             Paint();
             return 0;
+        case WM_MEASUREITEM: {
+            auto& item = *reinterpret_cast<MEASUREITEMSTRUCT*>(lParam);
+            if (item.CtlType == ODT_MENU && item.itemData == MenuHeightSpacer) {
+                item.itemWidth = Px(1);
+                item.itemHeight = GetSystemMetrics(SM_CYMENUSIZE) + Px(2);
+                return TRUE;
+            }
+            return DefWindowProcW(window_, message, wParam, lParam);
+        }
         case WM_DRAWITEM: {
             const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+            if (item.CtlType == ODT_MENU && item.itemData == MenuHeightSpacer) return TRUE;
             if (item.hwndItem == searchLabel_) {
                 PaintPanelBackground(searchLabel_, item.hDC, item.rcItem);
                 SetBkMode(item.hDC, TRANSPARENT);
@@ -1055,6 +1088,7 @@ private:
                 if (cacheOptimizeJob_) UpdateCacheOptimization();
             }
             else if (wParam == CacheMaintenanceTimer) MaintainCache();
+            else if (wParam == MenuFlagTimer) AdvanceMenuFlag();
             return 0;
         case WM_NOTIFY: {
             const auto& header = *reinterpret_cast<const NMHDR*>(lParam);
@@ -1096,6 +1130,7 @@ private:
             if (htmlHelp_) htmlHelp_(nullptr, nullptr, HH_CLOSE_ALL, 0);
             KillTimer(window_, PollTimer);
             KillTimer(window_, CacheMaintenanceTimer);
+            KillTimer(window_, MenuFlagTimer);
             PostQuitMessage(0);
             return 0;
         default:
@@ -1174,6 +1209,22 @@ private:
         AppendMenuW(help, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(help, MF_STRING, About, Tr(L"&О программе…", L"&About…"));
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(help), Tr(L"&Справка", L"&Help"));
+        menuFlag_ = static_cast<HBITMAP>(LoadImageW(instance_, MAKEINTRESOURCEW(IDB_MENU_FLAG),
+                                                    IMAGE_BITMAP, Px(22), Px(22) * MenuFlagFrames, LR_CREATEDIBSECTION));
+        paneLunaStoreLogo_ = static_cast<HBITMAP>(LoadImageW(instance_, MAKEINTRESOURCEW(IDB_LUNASTORE_LOGO),
+                                                           IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION));
+        DWORD menuLogo = 0;
+        menuLogoLunaStore_ = ReadDwordSetting(L"MenuLogo", menuLogo) && menuLogo == 1;
+        // Reserve native menu height with a disabled, one-pixel item inside the decorative area.
+        MENUITEMINFOW spacer = {};
+        spacer.cbSize = sizeof(spacer);
+        spacer.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_DATA | MIIM_BITMAP;
+        spacer.fType = MFT_RIGHTJUSTIFY;
+        spacer.fState = MFS_DISABLED;
+        spacer.wID = MenuHeightSpacer;
+        spacer.dwItemData = MenuHeightSpacer;
+        spacer.hbmpItem = HBMMENU_CALLBACK;
+        InsertMenuItemW(menu, GetMenuItemCount(menu), TRUE, &spacer);
         SetMenu(window_, menu);
         appContextMenu_ = CreatePopupMenu();
         if (appContextMenu_) {
@@ -1287,8 +1338,6 @@ private:
                                       WS_TABSTOP | BS_OWNERDRAW, OpenInLunaStore, 0, pane_);
         paneInstallIcon_ = ShellIcon(L"package.msi", FILE_ATTRIBUTE_NORMAL, true);
         paneWebsiteIcon_ = ShellIcon(L"website.url", FILE_ATTRIBUTE_NORMAL, true);
-        paneLunaStoreLogo_ = static_cast<HBITMAP>(LoadImageW(instance_, MAKEINTRESOURCEW(IDB_LUNASTORE_LOGO),
-                                                           IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION));
         for (auto link : {paneInstall_, paneWebsite_, paneLunaStore_, detailInstall_, reviewDelete_, reviewSave_}) {
             if (!link || !SetWindowSubclass(link, ActionLinkDispatch, 1, reinterpret_cast<DWORD_PTR>(this)))
                 return false;
@@ -1727,74 +1776,21 @@ private:
         hotToolbarImages_ = LoadToolbarImages(shell, size, true);
         const bool shellStrip = toolbarImages_ != nullptr;
         if (!toolbarImages_) toolbarImages_ = ImageList_Create(size, size, ILC_COLOR32 | ILC_MASK, 8, 1);
-        wchar_t systemDirectory[MAX_PATH];
-        const auto length = GetSystemDirectoryW(systemDirectory, ARRAYSIZE(systemDirectory));
-        HMODULE browserIcons = nullptr;
-        if (length && length < ARRAYSIZE(systemDirectory)) {
-            const auto path = std::wstring(systemDirectory, length) + L"\\shdocvw.dll";
-            browserIcons = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
-        }
-        const auto addBrowserIcon = [&](WORD resource, WORD fallback) {
-            constexpr int iconSize = 32;
-            auto handle = browserIcons ? static_cast<HICON>(LoadImageW(browserIcons, MAKEINTRESOURCEW(resource),
-                                                                       IMAGE_ICON, iconSize, iconSize, LR_DEFAULTCOLOR)) : nullptr;
-            if (!handle) handle = static_cast<HICON>(LoadImageW(shell, MAKEINTRESOURCEW(fallback),
-                                                               IMAGE_ICON, iconSize, iconSize, LR_DEFAULTCOLOR));
+        const auto addToolbarIcon = [&](WORD resource) {
+            const auto handle = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(resource),
+                                                              IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
             if (!handle) return I_IMAGENONE;
-            BITMAPINFO info = {};
-            info.bmiHeader.biSize = sizeof(info.bmiHeader);
-            info.bmiHeader.biWidth = iconSize;
-            info.bmiHeader.biHeight = -iconSize;
-            info.bmiHeader.biPlanes = 1;
-            info.bmiHeader.biBitCount = 32;
-            void* pixels = nullptr;
-            const auto source = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
-            info.bmiHeader.biWidth = size;
-            info.bmiHeader.biHeight = -size;
-            void* targetPixels = nullptr;
-            const auto bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &targetPixels, nullptr, 0);
-            const auto dc = CreateCompatibleDC(nullptr);
-            int index = I_IMAGENONE;
-            if (source && bitmap && dc) {
-                const auto old = SelectObject(dc, source);
-                if (old && old != HGDI_ERROR) {
-                    memset(pixels, 0, iconSize * iconSize * 4);
-                    const auto drawn = DrawIconEx(dc, 0, 0, handle, iconSize, iconSize, 0, nullptr, DI_NORMAL);
-                    SelectObject(dc, old);
-                    GdiFlush();
-                    if (drawn) {
-                        Gdiplus::Status scaled;
-                        {
-                            Gdiplus::Bitmap original(iconSize, iconSize, iconSize * 4, PixelFormat32bppPARGB,
-                                                     static_cast<BYTE*>(pixels));
-                            Gdiplus::Bitmap target(size, size, size * 4, PixelFormat32bppPARGB,
-                                                   static_cast<BYTE*>(targetPixels));
-                            Gdiplus::Graphics graphics(&target);
-                            graphics.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
-                            graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-                            Gdiplus::ImageAttributes edges;
-                            edges.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
-                            scaled = graphics.DrawImage(&original, Gdiplus::Rect(0, 0, size, size),
-                                                        0, 0, iconSize, iconSize, Gdiplus::UnitPixel, &edges);
-                        }
-                        if (scaled == Gdiplus::Ok) index = ImageList_Add(toolbarImages_, bitmap, nullptr);
-                    }
-                }
-            }
+            const int index = ImageList_AddIcon(toolbarImages_, handle);
             if (hotToolbarImages_ && index >= 0 &&
-                (!shellStrip || ImageList_Add(hotToolbarImages_, bitmap, nullptr) != index)) {
+                (!shellStrip || ImageList_AddIcon(hotToolbarImages_, handle) != index)) {
                 ImageList_Destroy(hotToolbarImages_);
                 hotToolbarImages_ = nullptr;
             }
-            if (dc) DeleteDC(dc);
-            if (source) DeleteObject(source);
-            if (bitmap) DeleteObject(bitmap);
             DestroyIcon(handle);
             return index < 0 ? I_IMAGENONE : index;
         };
-        const int homeIcon = addBrowserIcon(100, 259);
-        const int historyIcon = addBrowserIcon(20780, 320);
-        if (browserIcons) FreeLibrary(browserIcons);
+        const int homeIcon = addToolbarIcon(IDI_TOOLBAR_HOME);
+        const int historyIcon = addToolbarIcon(IDI_TOOLBAR_DOWNLOADS);
         const auto icon = [&](int slot, WORD resource) {
             if (shellStrip) return slot;
             auto handle = static_cast<HICON>(LoadImageW(shell, MAKEINTRESOURCEW(resource),
@@ -1950,27 +1946,194 @@ private:
         menuTexture_ = rect;
         menuTextureWidth_ = background ? patternWidth : 0;
         DrawMenuBar(window_);
-        PaintMenuJoin();
+        PaintBufferedMenuBar();
         if (rebar_) InvalidateRect(rebar_, nullptr, FALSE);
         if (toolbar_) InvalidateRect(toolbar_, nullptr, FALSE);
         if (searchLabel_) InvalidateRect(searchLabel_, nullptr, FALSE);
         if (searchToolbar_) InvalidateRect(searchToolbar_, nullptr, FALSE);
     }
 
-    void PaintMenuJoin() const {
-        if (!menuBackground_ || IsIconic(window_)) return;
-        const auto dc = GetWindowDC(window_);
-        if (!dc) return;
-        RECT window = {};
-        GetWindowRect(window_, &window);
-        POINT client = {};
-        ClientToScreen(window_, &client);
-        const int bottom = client.y - window.top;
-        RECT area = {};
-        GetClientRect(window_, &area);
-        const RECT join = {menuTexture_.left, bottom - 1, client.x - window.left + area.right, bottom};
-        FillRect(dc, &join, menuBackground_);
-        ReleaseDC(window_, dc);
+    RECT MenuFlagPanel(RECT bar) const {
+        bar.left = (std::max)(bar.left, bar.right - Px(40));
+        return bar;
+    }
+
+    bool IsMenuFlagPoint(LPARAM position) const {
+        RECT bar = {}, window = {};
+        if (!menuFlag_ || !MenuBarBounds(bar, window)) return false;
+        const RECT panel = MenuFlagPanel(bar);
+        const POINT point = {GET_X_LPARAM(position), GET_Y_LPARAM(position)};
+        return PtInRect(&panel, point) != FALSE;
+    }
+
+    void PaintMenuFlag(HDC dc, RECT panel) const {
+        FillRect(dc, &panel, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+        const RECT edge = {panel.left, panel.top, panel.left + Px(1), panel.bottom};
+        const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+        const auto color = SetDCBrushColor(dc, menuBackground_ ? toolbarDivider_[0] :
+                                           GetSysColor(COLOR_3DSHADOW));
+        FillRect(dc, &edge, brush);
+        SetDCBrushColor(dc, color);
+        if (menuLogoLunaStore_ && paneLunaStoreLogo_) {
+            const int size = (std::min)({Px(16), static_cast<int>(panel.right - panel.left - Px(2)),
+                                        static_cast<int>(panel.bottom - panel.top)});
+            if (size > 0) {
+                const int x = panel.left + (panel.right - panel.left - size) / 2;
+                const int y = panel.top + (panel.bottom - panel.top - size) / 2;
+                const double phase = (2 * std::acos(-1.0) * menuFlagFrame_) / MenuFlagFrames;
+                const BYTE opacity = static_cast<BYTE>(215 + 40 * std::cos(phase));
+                PaintBitmap(dc, paneLunaStoreLogo_, RECT{x, y, x + size, y + size}, false, opacity);
+            }
+            return;
+        }
+        const auto memory = CreateCompatibleDC(dc);
+        if (memory) {
+            const auto old = SelectObject(memory, menuFlag_);
+            if (old && old != HGDI_ERROR) {
+                const int original = Px(22);
+                const int width = (std::min)(original, static_cast<int>(panel.right - panel.left - Px(2)));
+                const int height = (std::min)(original, static_cast<int>(panel.bottom - panel.top));
+                if (width >= Px(20) && height >= Px(19)) {
+                    // Trim only the white margin when the native menu bar is shorter than the bitmap.
+                    const int x = panel.left + (panel.right - panel.left - width) / 2;
+                    const int y = panel.top + (panel.bottom - panel.top - height) / 2;
+                    BitBlt(dc, x, y, width, height, memory,
+                           (original - width) / 2, menuFlagFrame_ * original + (original - height) / 2, SRCCOPY);
+                } else {
+                    const int size = (std::min)(width, height);
+                    if (size > 0) {
+                        const int x = panel.left + (panel.right - panel.left - size) / 2;
+                        const int y = panel.top + (panel.bottom - panel.top - size) / 2;
+                        const int previousMode = SetStretchBltMode(dc, HALFTONE);
+                        POINT previousOrigin = {};
+                        SetBrushOrgEx(dc, 0, 0, &previousOrigin);
+                        StretchBlt(dc, x, y, size, size, memory, 0, menuFlagFrame_ * original, original, original, SRCCOPY);
+                        SetBrushOrgEx(dc, previousOrigin.x, previousOrigin.y, nullptr);
+                        SetStretchBltMode(dc, previousMode);
+                    }
+                }
+                SelectObject(memory, old);
+            }
+            DeleteDC(memory);
+        }
+    }
+
+    bool MenuBarBounds(RECT& bar, RECT& window) const {
+        if (IsIconic(window_) || !GetWindowRect(window_, &window)) return false;
+        MENUBARINFO info = {};
+        info.cbSize = sizeof(info);
+        if (!GetMenuBarInfo(window_, OBJID_MENU, 0, &info)) return false;
+        RECT client = {};
+        GetClientRect(window_, &client);
+        MapWindowPoints(window_, nullptr, reinterpret_cast<POINT*>(&client), 2);
+        bar = {client.left, info.rcBar.top, client.right, client.top};
+        return !IsRectEmpty(&bar);
+    }
+
+    void PaintMenuFlagFrame() {
+        if (!menuFlag_ || paintingMenu_ || !IsWindowVisible(window_)) return;
+        RECT bar = {}, window = {};
+        if (!MenuBarBounds(bar, window)) return;
+        OffsetRect(&bar, -window.left, -window.top);
+        const RECT panel = MenuFlagPanel(bar);
+        const auto screen = GetWindowDC(window_);
+        if (!screen) return;
+        const auto dc = mainBuffer_.Begin(screen, panel);
+        PaintMenuFlag(dc, panel);
+        mainBuffer_.End(screen, dc, panel);
+        ReleaseDC(window_, screen);
+    }
+
+    bool MenuFlagLoading() const {
+        return categoryJob_ || categoryIconJob_ || platformJob_ || browseJob_ || bannerJob_ ||
+            (home_ && !detail_ && !downloadsVisible_ && (homeJob_ || homeImageJob_)) ||
+            tileIconWarmupJob_ || iconBatchJob_ || entitySearchJob_ || userSearchIconJob_ ||
+            profileJob_ || profileAvatarJob_ || profileIconJob_ || collectionsJob_ || collectionIconJob_ ||
+            appIconJob_ || screenshotJob_ || previewJob_ || accountJob_ || accountAvatarJob_ ||
+            distributionListJob_ || distributionIconJob_ || downloadIconJob_;
+    }
+
+    void UpdateMenuFlagAnimation() {
+        const bool loading = menuFlag_ && MenuFlagLoading();
+        if (loading == menuFlagAnimating_) return;
+        if (loading) {
+            menuFlagAnimating_ = SetTimer(window_, MenuFlagTimer, MenuFlagFrameTime, nullptr) != 0;
+        } else {
+            KillTimer(window_, MenuFlagTimer);
+            menuFlagAnimating_ = false;
+            menuFlagFrame_ = 0;
+            PaintMenuFlagFrame();
+        }
+    }
+
+    void AdvanceMenuFlag() {
+        UpdateMenuFlagAnimation();
+        if (!menuFlagAnimating_) return;
+        menuFlagFrame_ = (menuFlagFrame_ + 1) % MenuFlagFrames;
+        PaintMenuFlagFrame();
+    }
+
+    bool PaintBufferedMenuBar() {
+        if (paintingMenu_ || !IsWindowVisible(window_)) return false;
+        RECT bar = {}, window = {};
+        if (!MenuBarBounds(bar, window)) return false;
+        OffsetRect(&bar, -window.left, -window.top);
+        const auto screen = GetWindowDC(window_);
+        if (!screen) return false;
+
+        // Native menu labels and the decorative flag share the window GDI buffer.
+        const RECT bounds = {0, 0, bar.right, bar.bottom};
+        const auto dc = mainBuffer_.Begin(screen, bounds);
+        if (dc == screen) {
+            ReleaseDC(window_, screen);
+            return false;
+        }
+        paintingMenu_ = true;
+        IntersectClipRect(dc, bar.left, bar.top, bar.right, bar.bottom);
+        FillRect(dc, &bar, menuBackground_ ? menuBackground_ : GetSysColorBrush(COLOR_MENU));
+        const int saved = SaveDC(dc);
+        if (!saved) {
+            mainBuffer_.Finish();
+            paintingMenu_ = false;
+            ReleaseDC(window_, screen);
+            return false;
+        }
+        DefWindowProcW(window_, WM_PRINT, reinterpret_cast<WPARAM>(dc), PRF_NONCLIENT);
+        RestoreDC(dc, saved);
+        if (menuBackground_) {
+            const RECT join = {bar.left, bar.bottom - 1, bar.right, bar.bottom};
+            FillRect(dc, &join, menuBackground_);
+        }
+        if (menuFlag_) PaintMenuFlag(dc, MenuFlagPanel(bar));
+        mainBuffer_.Finish();
+        mainBuffer_.Copy(screen, bar, bar.left, bar.top);
+        paintingMenu_ = false;
+        ReleaseDC(window_, screen);
+        return true;
+    }
+
+    LRESULT PaintNonClient(WPARAM wParam, LPARAM lParam) {
+        RECT bar = {}, window = {};
+        if (paintingMenu_ || !IsWindowVisible(window_) || !MenuBarBounds(bar, window))
+            return DefWindowProcW(window_, WM_NCPAINT, wParam, lParam);
+
+        const auto frame = CreateRectRgnIndirect(&window);
+        const auto menu = CreateRectRgnIndirect(&bar);
+        int remaining = ERROR;
+        if (frame && menu && (wParam == 1 || CombineRgn(frame, reinterpret_cast<HRGN>(wParam), nullptr, RGN_COPY) != ERROR)) {
+            if (RectInRegion(frame, &bar)) remaining = CombineRgn(frame, frame, menu, RGN_DIFF);
+        }
+        if (menu) DeleteObject(menu);
+        if (remaining == ERROR) {
+            if (frame) DeleteObject(frame);
+            return DefWindowProcW(window_, WM_NCPAINT, wParam, lParam);
+        }
+
+        const auto result = remaining == NULLREGION ? 0 :
+            DefWindowProcW(window_, WM_NCPAINT, reinterpret_cast<WPARAM>(frame), lParam);
+        DeleteObject(frame);
+        if (!PaintBufferedMenuBar()) return DefWindowProcW(window_, WM_NCPAINT, wParam, lParam);
+        return result;
     }
 
     void PaintPanelBackground(HWND control, HDC dc, const RECT& rect) const {
@@ -2085,7 +2248,7 @@ private:
         GetObjectW(bitmap, sizeof(info), &info);
         HIMAGELIST images = nullptr;
         if (info.bmWidth == 47 * size && info.bmHeight == size && info.bmBitsPixel == 32) {
-            images = ImageList_Create(size, size, ILC_COLOR32, 47, 0);
+            images = ImageList_Create(size, size, ILC_COLOR32 | ILC_MASK, 47, 0);
             if (images && ImageList_Add(images, bitmap, nullptr) < 0) {
                 ImageList_Destroy(images);
                 images = nullptr;
@@ -3571,6 +3734,7 @@ private:
         jobs_.push_back(std::move(job));
         ResumeThread(identity->thread.get());
         UpdateCommands();
+        UpdateMenuFlagAnimation();
     }
 
     static void Stop(Job*& job) {
@@ -3604,6 +3768,7 @@ private:
         if (!appLikeLookupAttempted_) LoadAppLike();
         if (!collectionOwnerChecked_) CheckCollectionOwner();
         PrefetchIcons();
+        UpdateMenuFlagAnimation();
     }
 
     void Status(const std::wstring& message) {
@@ -9216,6 +9381,11 @@ private:
                 SelectedCatalogLanguage(page, current.catalog)};
     }
 
+    static bool SelectedLunaStoreMenuLogo(HWND page, bool current) {
+        const auto selected = SendDlgItemMessageW(page, IDC_MENU_LOGO, CB_GETCURSEL, 0, 0);
+        return selected == CB_ERR ? current : selected == 1;
+    }
+
     static bool LanguageSettingsChanged(const LanguagePreferences& selected, const LanguagePreferences& current) {
         return selected.englishInterface != current.englishInterface || selected.catalog != current.catalog;
     }
@@ -9531,7 +9701,6 @@ private:
         return config.caFile.find_first_of(L"\r\n") == std::wstring::npos &&
             ParseServerConfig(ControlText(GetDlgItem(page, IDC_SERVER_API)),
                               ControlText(GetDlgItem(page, IDC_SERVER_WEBSITE)), config) &&
-            config.HasValidCertificateSettings() &&
             ParseProxyConfig(SelectedProxyType(page), ControlText(GetDlgItem(page, IDC_SERVER_PROXY_ADDRESS)), config);
     }
 
@@ -9612,6 +9781,7 @@ private:
                 break;
             case IDC_DISTRIBUTION_ACTION:
             case IDC_UI_LANGUAGE:
+            case IDC_MENU_LOGO:
             case IDC_CATALOG_LANGUAGE:
             case IDC_CACHE_CATALOG:
             case IDC_CACHE_ICONS:
@@ -9638,6 +9808,7 @@ private:
         const auto language = settings.pages[0];
         SetDlgItemTextW(language, IDC_UI_LANGUAGE_GROUP, L"Interface language");
         SetDlgItemTextW(language, IDC_CATALOG_LANGUAGE_GROUP, L"Catalog language");
+        SetDlgItemTextW(language, IDC_MENU_LOGO_GROUP, L"Loading indicator icon");
         SetDlgItemTextW(language, IDC_UI_LANGUAGE_NOTE, L"The interface language changes after restarting.");
         const auto distributions = settings.pages[1];
         SetDlgItemTextW(distributions, IDC_DOWNLOAD_FOLDER_GROUP, L"Downloads folder");
@@ -9659,7 +9830,7 @@ private:
         const auto server = settings.pages[4];
         SetDlgItemTextW(server, IDC_SERVER_API_LABEL, L"API address (HTTP/HTTPS)");
         SetDlgItemTextW(server, IDC_SERVER_WEBSITE_LABEL, L"Website address (optional)");
-        SetDlgItemTextW(server, IDC_SERVER_NATIVE_CA, L"Use Windows trusted root certificates");
+        SetDlgItemTextW(server, IDC_SERVER_NATIVE_CA, L"Also use Windows trusted root certificates");
         SetDlgItemTextW(server, IDC_SERVER_CA_LABEL, L"Root certificate file (PEM, optional)");
         SetDlgItemTextW(server, IDC_SERVER_CA_BROWSE, L"Browse…");
         SetDlgItemTextW(server, IDC_SERVER_PROXY_TYPE_LABEL, L"Proxy type");
@@ -9706,6 +9877,7 @@ private:
                    SelectedProxyType(settings.pages[4]) != settings.server.proxyType ||
                    ((SelectedProxyType(settings.pages[4]) == ProxyType::Http || SelectedProxyType(settings.pages[4]) == ProxyType::Socks5) &&
                     ControlText(GetDlgItem(settings.pages[4], IDC_SERVER_PROXY_ADDRESS)) != settings.server.proxyAddress) ||
+                   SelectedLunaStoreMenuLogo(settings.pages[0], settings.window.menuLogoLunaStore_) != settings.window.menuLogoLunaStore_ ||
                    LanguageSettingsChanged(SelectedLanguages(settings.pages[0], settings.window.languagePreferences_),
                                            settings.window.languagePreferences_));
     }
@@ -9722,7 +9894,7 @@ private:
             const auto tabs = GetDlgItem(dialog, IDC_SETTINGS_TABS);
             const int resources[] = {IDD_SETTINGS_LANGUAGE, IDD_SETTINGS_DISTRIBUTIONS, IDD_SETTINGS_CACHE,
                                      IDD_SETTINGS_PLATFORMS, IDD_SETTINGS_SERVER, IDD_SETTINGS_UPDATES, IDD_SETTINGS_SEARCH};
-            const wchar_t* labels[] = {Tr(L"Язык", L"Language"), Tr(L"Дистрибуции", L"Distributions"),
+            const wchar_t* labels[] = {Tr(L"Общие", L"General"), Tr(L"Дистрибуции", L"Distributions"),
                 Tr(L"Кэш", L"Cache"), Tr(L"Платформы", L"Platforms"), Tr(L"Сервер", L"Server"),
                 Tr(L"Обновления", L"Updates"), Tr(L"Поиск", L"Search")};
             RECT pageBounds = {};
@@ -9764,6 +9936,10 @@ private:
             for (const auto label : {Locale(CatalogLanguage::Russian).name, Locale(CatalogLanguage::English).name})
                 SendMessageW(uiLanguage, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
             SendMessageW(uiLanguage, CB_SETCURSEL, self.languagePreferences_.englishInterface ? 1 : 0, 0);
+            const auto menuLogo = GetDlgItem(self.languageSettingsPage_, IDC_MENU_LOGO);
+            for (const auto* label : {L"Windows XP", L"LunaStore"})
+                SendMessageW(menuLogo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+            SendMessageW(menuLogo, CB_SETCURSEL, self.menuLogoLunaStore_ ? 1 : 0, 0);
             self.DiscoverCatalogLanguages();
             self.FillCatalogLanguages(self.languagePreferences_.catalog);
             CheckDlgButton(settings.pages[1], IDC_DELETE_INSTALLER, self.deleteInstaller_ ? BST_CHECKED : BST_UNCHECKED);
@@ -9879,6 +10055,7 @@ private:
             return TRUE;
         case IDC_DISTRIBUTION_ACTION:
         case IDC_UI_LANGUAGE:
+        case IDC_MENU_LOGO:
         case IDC_CATALOG_LANGUAGE:
         case IDC_DELETE_INSTALLER:
         case IDC_CACHE_CATALOG:
@@ -10002,6 +10179,16 @@ private:
                 self.selectedPlatforms_ = self.automaticPlatforms_ ? std::vector<std::wstring>{} :
                                                                       settings->manualPlatforms;
                 self.RefreshPlatformViews();
+            }
+            const bool lunaStoreLogo = SelectedLunaStoreMenuLogo(settings->pages[0], self.menuLogoLunaStore_);
+            if (lunaStoreLogo != self.menuLogoLunaStore_) {
+                if (!SaveDwordSetting(L"MenuLogo", lunaStoreLogo ? 1 : 0)) {
+                    MessageBoxW(dialog, Tr(L"Не удалось сохранить значок индикатора загрузки.", L"Could not save the loading indicator icon."),
+                                L"LunaCatalog", MB_OK | MB_ICONWARNING);
+                    return TRUE;
+                }
+                self.menuLogoLunaStore_ = lunaStoreLogo;
+                self.PaintMenuFlagFrame();
             }
             const auto languages = SelectedLanguages(settings->pages[0], self.languagePreferences_);
             if (LanguageSettingsChanged(languages, self.languagePreferences_)) {
@@ -11279,6 +11466,9 @@ private:
     COLORREF catalogAccent_ = CLR_INVALID;
     HMENU viewMenu_ = nullptr, appContextMenu_ = nullptr, historyContextMenu_ = nullptr;
     HBRUSH menuBackground_ = nullptr;
+    HBITMAP menuFlag_ = nullptr;
+    int menuFlagFrame_ = 0;
+    bool menuLogoLunaStore_ = false, menuFlagAnimating_ = false, paintingMenu_ = false;
     RECT menuTexture_ = {};
     int menuTextureWidth_ = 0;
     COLORREF toolbarDivider_[2] = {};

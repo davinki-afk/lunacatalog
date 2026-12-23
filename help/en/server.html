@@ -9,18 +9,18 @@
 <p>LunaCatalog connects to a LunaStore server to retrieve catalog data, account information and distributions. Its default API is <code>https://api.lunastore.app/v3/</code>.</p>
 <h2>API address (HTTP/HTTPS)</h2>
 <p>Enter the API address of a compatible LunaStore v3 instance. The client supplies a missing HTTPS prefix and final v3 path automatically. For a server using unencrypted HTTP, explicitly enter an address such as <code>http://localhost:8080/v3/</code>.</p>
-<p>HTTP does not require certificates. You may leave the certificate file field empty and clear the Windows trusted root certificates option. HTTP transfers catalog and account data without encryption.</p>
+<p>HTTP transfers catalog and account data without encryption. Images, downloads and other resources referenced by an HTTP API may still use HTTPS, which requires trusted certificates.</p>
 <h2>Website address (optional)</h2><p>This address is used when opening application pages in a browser and copying application links. The default API automatically uses the LunaStore website. For another server, enter the address of its web interface if available.</p>
 <h2>HTTPS certificates</h2>
-<p>HTTPS verifies both the certificate chain and the server hostname. Select a trust source in Settings &rarr; Server.</p>
+<p>HTTPS verifies both the certificate chain and the server hostname. The client automatically uses the supplied <code>cacert.pem</code> next to the executable. Settings &rarr; Server lets you control the trust sources.</p>
 <ul>
-<li><strong>Use Windows trusted root certificates</strong> is enabled by default. It includes certificates trusted by Windows, including an internal CA installed in the Windows trusted root store.</li>
-<li><strong>Root certificate file (PEM, optional)</strong> lets you select a file containing trusted CA certificates, in PEM format. Clear the Windows option to enable this field.</li>
+<li><strong>Also use Windows trusted root certificates</strong> is enabled by default. Windows trusted roots, including installed internal CA certificates, supplement the supplied bundle.</li>
+<li><strong>Root certificate file (PEM, optional)</strong> lets you select a file containing trusted CA certificates, in PEM format. Clear the Windows option to enable this field. Leave it empty to use the supplied bundle alone.</li>
 </ul>
 <h3>Using the supplied certificate bundle</h3>
 <ol>
 <li>Find <code>cacert.pem</code> next to <code>LunaCatalog.exe</code> in the extracted ZIP or installation folder. It contains Mozilla's public root CA certificates.</li>
-<li>In the Server tab, clear the Windows certificates option, select Browse and choose that file.</li>
+<li>In the Server tab, clear the Windows certificates option to use the supplied bundle alone. Leave the file field empty.</li>
 <li>Select Check API to test the connection using the entered settings.</li>
 <li>If the check succeeds, select Apply or OK and restart LunaCatalog.</li>
 </ol>

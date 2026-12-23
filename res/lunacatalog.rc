@@ -10,6 +10,9 @@ IDI_DOWNLOAD_PAUSE ICON "download-pause.ico"
 IDI_DOWNLOAD_RESUME ICON "download-resume.ico"
 IDI_DOWNLOAD_START ICON "download-start.ico"
 IDI_DOWNLOAD_HISTORY ICON "download-history.ico"
+IDI_TOOLBAR_HOME ICON "toolbar-home.ico"
+IDI_TOOLBAR_DOWNLOADS ICON "toolbar-downloads.ico"
+IDB_MENU_FLAG BITMAP "menu-flag.bmp"
 IDB_SEARCH_ARROW BITMAP "search-arrow.bmp"
 IDB_SEARCH_ARROW_HOT BITMAP "search-arrow-hot.bmp"
 IDB_LUNASTORE_LOGO BITMAP "logo.bmp"
@@ -56,12 +59,14 @@ STYLE DS_CONTROL | DS_SHELLFONT | WS_CHILD | WS_CLIPSIBLINGS
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 8, "MS Shell Dlg"
 BEGIN
-    GROUPBOX       "Язык интерфейса", IDC_UI_LANGUAGE_GROUP, 8, 8, 272, 61
-    COMBOBOX       IDC_UI_LANGUAGE, 17, 24, 254, 55, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT          "Язык интерфейса меняется после перезапуска.", IDC_UI_LANGUAGE_NOTE, 17, 47, 254, 16
-    GROUPBOX       "Язык каталога", IDC_CATALOG_LANGUAGE_GROUP, 8, 78, 272, 78
-    COMBOBOX       IDC_CATALOG_LANGUAGE, 17, 95, 254, 88, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT          "", IDC_LANGUAGE_STATUS, 17, 119, 254, 28
+    GROUPBOX       "Язык интерфейса", IDC_UI_LANGUAGE_GROUP, 8, 8, 272, 48
+    COMBOBOX       IDC_UI_LANGUAGE, 17, 21, 254, 55, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT          "Язык интерфейса меняется после перезапуска.", IDC_UI_LANGUAGE_NOTE, 17, 39, 254, 14
+    GROUPBOX       "Язык каталога", IDC_CATALOG_LANGUAGE_GROUP, 8, 62, 272, 65
+    COMBOBOX       IDC_CATALOG_LANGUAGE, 17, 75, 254, 88, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT          "", IDC_LANGUAGE_STATUS, 17, 96, 254, 24
+    GROUPBOX       "Значок индикатора загрузки", IDC_MENU_LOGO_GROUP, 8, 133, 272, 36
+    COMBOBOX       IDC_MENU_LOGO, 17, 146, 254, 48, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
 END
 
 IDD_SETTINGS_DISTRIBUTIONS DIALOGEX 0, 0, 288, 174
@@ -122,7 +127,7 @@ BEGIN
     EDITTEXT       IDC_SERVER_API, 8, 16, 271, 14, ES_AUTOHSCROLL
     LTEXT          "Адрес сайта (необязательно)", IDC_SERVER_WEBSITE_LABEL, 8, 33, 271, 10
     EDITTEXT       IDC_SERVER_WEBSITE, 8, 44, 271, 14, ES_AUTOHSCROLL
-    CONTROL        "Доверенные сертификаты Windows", IDC_SERVER_NATIVE_CA, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 61, 271, 12
+    CONTROL        "Также использовать доверенные сертификаты Windows", IDC_SERVER_NATIVE_CA, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 61, 271, 12
     LTEXT          "Файл корневых сертификатов (PEM, необязательно)", IDC_SERVER_CA_LABEL, 8, 75, 271, 10
     EDITTEXT       IDC_SERVER_CA_FILE, 8, 86, 218, 14, ES_AUTOHSCROLL
     PUSHBUTTON     "Обзор…", IDC_SERVER_CA_BROWSE, 231, 86, 48, 14

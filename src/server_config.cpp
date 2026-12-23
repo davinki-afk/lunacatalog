@@ -98,10 +98,6 @@ bool ServerConfig::AllowsHttp() const {
     return api.compare(0, 7, L"http://") == 0 || website.compare(0, 7, L"http://") == 0;
 }
 
-bool ServerConfig::HasValidCertificateSettings() const {
-    return api.compare(0, 7, L"http://") == 0 || nativeCa || !caFile.empty();
-}
-
 bool IsServerHttpUrl(const std::wstring& url, const ServerConfig& config) {
     return _wcsnicmp(url.c_str(), L"https://", 8) == 0 ||
         (config.AllowsHttp() && _wcsnicmp(url.c_str(), L"http://", 7) == 0);
@@ -109,7 +105,8 @@ bool IsServerHttpUrl(const std::wstring& url, const ServerConfig& config) {
 
 std::wstring ServerConfig::Website() const {
     if (!website.empty()) return website;
-    return api == ServerConfig{}.api ? L"https://lunastore.app/" : L"";
+    return api == ServerConfig{}.api || api == L"http://api.lunastore.app/v3/"
+        ? L"https://lunastore.app/" : L"";
 }
 
 bool ParseServerConfig(const std::wstring& api, const std::wstring& website, ServerConfig& config) {
@@ -166,7 +163,6 @@ ServerConfig ReadServerConfig() {
         config.nativeCa = native == L"1";
         const auto fourth = value.find(L'\n', third + 1);
         config.caFile = value.substr(third + 1, fourth - third - 1);
-        if (!config.HasValidCertificateSettings()) return {};
         if (fourth != std::wstring::npos) {
             const auto fifth = value.find(L'\n', fourth + 1);
             const auto type = value.substr(fourth + 1, fifth - fourth - 1);
