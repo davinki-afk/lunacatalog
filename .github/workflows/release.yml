@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Version to build and publish (e.g. 1.5 or v1.5.2). Leave empty for a test build.'
+        description: 'Version to build and publish (e.g. 1.6 or v1.6). Leave empty for a test build.'
         type: string
         required: false
         default: ''
@@ -36,7 +36,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y binutils-mingw-w64-i686 fp-utils
-      - name: Build both help files
+      - name: Build localized help files
         run: python3 scripts/build-help.py
       # Ubuntu MinGW can introduce Vista-era imports through its static runtime.
       - name: Compile LunaCatalog with Arch MinGW and system MSVCRT

@@ -1,7 +1,7 @@
 ; Compile with Inno Setup 5.6.1 Unicode to retain Windows XP support.
 ; The installer kit already contains the payload under bin\installer-files.
 #define AppName "LunaCatalog"
-#define AppVersion "1.5.2"
+#define AppVersion "1.6"
 #define AppPublisher "Nordy"
 #define AppExe "LunaCatalog.exe"
 #define CurlDll "libcurl.dll"
@@ -21,7 +21,7 @@ AppId=LunaCatalog
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
-VersionInfoVersion=1.5.2.0
+VersionInfoVersion=1.6.0.0
 VersionInfoCompany={#AppPublisher}
 DefaultDirName={pf}\{#AppName}
 DisableProgramGroupPage=yes
@@ -50,6 +50,9 @@ Source: "{#PayloadDir}\{#CurlDll}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\cacert.pem"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\LunaCatalog-ru.chm"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\LunaCatalog-en.chm"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\LunaCatalog-uk.chm"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\LunaCatalog-be.chm"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\LunaCatalog-kk.chm"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\README.ru.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\legal\*"; DestDir: "{app}\legal"; Flags: ignoreversion recursesubdirs

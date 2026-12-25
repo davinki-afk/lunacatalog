@@ -19,7 +19,9 @@ def main():
 
     help_dir = Path(__file__).resolve().parents[1] / "help"
     with tempfile.TemporaryDirectory() as temporary:
-        for language, encoding in (("ru", "windows-1251"), ("en", "windows-1252")):
+        locales = {"ru": "windows-1251", "en": "windows-1252",
+                   "uk": "windows-1251", "be": "windows-1251", "kk": "windows-1251"}
+        for language, encoding in locales.items():
             project = Path(temporary) / language
             shutil.copytree(help_dir / language, project)
             # HTML Help uses the project's Windows code page in its topic metadata.
@@ -27,6 +29,7 @@ def main():
                 if path.suffix in (".html", ".hhc"):
                     text = path.read_text(encoding="utf-8")
                     text = text.replace("charset=utf-8", "charset=" + encoding)
+                    # Numeric HTML references preserve letters outside the Windows code page.
                     path.write_bytes(text.encode(encoding, errors="xmlcharrefreplace"))
             subprocess.run([compiler, "LunaCatalog.hhp"], cwd=project, check=True)
             filename = "LunaCatalog-" + language + ".chm"

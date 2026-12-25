@@ -1,0 +1,30 @@
+<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML//EN">
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>
+<ul>
+<li><object type="text/sitemap"><param name="Name" value="Жобалар туралы"></object>
+<ul>
+<li><object type="text/sitemap"><param name="Name" value="LunaStore деген не?"><param name="Local" value="lunastore.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="LunaCatalog деген не?"><param name="Local" value="lunacatalog.html"></object>
+</ul>
+<li><object type="text/sitemap"><param name="Name" value="Каталог және қолданбалар"><param name="Local" value="catalog.html"></object>
+<ul>
+<li><object type="text/sitemap"><param name="Name" value="Санаттар"><param name="Local" value="categories.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Қолданбалар тізімі"><param name="Local" value="app-list.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Қолданбаларды іздеу"><param name="Local" value="search-apps.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Пайдаланушылар"><param name="Local" value="users.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Жинақтар"><param name="Local" value="collections.html"></object>
+</ul>
+<li><object type="text/sitemap"><param name="Name" value="Тіркелгі"><param name="Local" value="account.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Баптаулар"><param name="Local" value="settings.html"></object>
+<ul>
+<li><object type="text/sitemap"><param name="Name" value="Жалпы"><param name="Local" value="language.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Дистрибутивтер"><param name="Local" value="distributions.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Кэш"><param name="Local" value="cache.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Платформалар"><param name="Local" value="platforms.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Сервер"><param name="Local" value="server.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Жаңартулар"><param name="Local" value="updates.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Іздеу"><param name="Local" value="search-settings.html"></object>
+</ul>
+<li><object type="text/sitemap"><param name="Name" value="Ақауларды жою"><param name="Local" value="troubleshooting.html"></object>
+</ul>
+</body></html>

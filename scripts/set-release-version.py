@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("tag", help="Version with an optional v prefix (e.g. 1.5.2)")
+    parser.add_argument("tag", help="Version with an optional v prefix (e.g. 1.6)")
     args = parser.parse_args()
     if not re.fullmatch(r"v?[0-9]+(?:\.[0-9]+){0,3}", args.tag):
         parser.error("Expected one to four numeric version components")
@@ -38,9 +38,11 @@ def main():
         ),
         "README.md": ((r"^# LunaCatalog [\d.]+$", f"# LunaCatalog {version}"),),
         "README.ru.md": ((r"^# LunaCatalog [\d.]+$", f"# LunaCatalog {version}"),),
-        "help/en/LunaCatalog.hhp": ((r"^Title=LunaCatalog [\d.]+$", f"Title=LunaCatalog {version}"),),
-        "help/ru/LunaCatalog.hhp": ((r"^Title=LunaCatalog [\d.]+$", f"Title=LunaCatalog {version}"),),
     }
+    for locale in ("ru", "en", "uk", "be", "kk"):
+        replacements[f"help/{locale}/LunaCatalog.hhp"] = (
+            (r"^Title=LunaCatalog [\d.]+$", f"Title=LunaCatalog {version}"),
+        )
     updated = {}
     for filename, rules in replacements.items():
         path = ROOT / filename

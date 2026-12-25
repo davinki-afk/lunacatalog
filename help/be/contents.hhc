@@ -1,0 +1,30 @@
+<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML//EN">
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>
+<ul>
+<li><object type="text/sitemap"><param name="Name" value="Пра праекты"></object>
+<ul>
+<li><object type="text/sitemap"><param name="Name" value="Што такое LunaStore?"><param name="Local" value="lunastore.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Што такое LunaCatalog?"><param name="Local" value="lunacatalog.html"></object>
+</ul>
+<li><object type="text/sitemap"><param name="Name" value="Каталог і праграмы"><param name="Local" value="catalog.html"></object>
+<ul>
+<li><object type="text/sitemap"><param name="Name" value="Катэгорыі"><param name="Local" value="categories.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Спіс праграм"><param name="Local" value="app-list.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Пошук праграм"><param name="Local" value="search-apps.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Карыстальнікі"><param name="Local" value="users.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Калекцыі"><param name="Local" value="collections.html"></object>
+</ul>
+<li><object type="text/sitemap"><param name="Name" value="Уліковы запіс"><param name="Local" value="account.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Налады"><param name="Local" value="settings.html"></object>
+<ul>
+<li><object type="text/sitemap"><param name="Name" value="Агульныя"><param name="Local" value="language.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Дыстрыбутывы"><param name="Local" value="distributions.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Кэш"><param name="Local" value="cache.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Платформы"><param name="Local" value="platforms.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Сервер"><param name="Local" value="server.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Абнаўленні"><param name="Local" value="updates.html"></object>
+<li><object type="text/sitemap"><param name="Name" value="Пошук"><param name="Local" value="search-settings.html"></object>
+</ul>
+<li><object type="text/sitemap"><param name="Name" value="Вырашэнне праблем"><param name="Local" value="troubleshooting.html"></object>
+</ul>
+</body></html>

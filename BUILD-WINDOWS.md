@@ -36,7 +36,7 @@ The script compiles the vendored libraries and the Windows resources and writes 
 
 ## Rebuild the help files
 
-The client build copies the bundled Russian and English CHM files from `help/` to `bin/`. After editing the HTML topics or contents, use Python 3 and the Free Pascal CHM compiler (`chmcmd`) to regenerate them:
+The client build copies the bundled CHM files for all five interface languages from `help/` to `bin/`. After editing the HTML topics or contents, use Python 3 and the Free Pascal CHM compiler (`chmcmd`) to regenerate them:
 
 ```powershell
 python scripts/build-help.py

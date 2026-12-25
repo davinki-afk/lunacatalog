@@ -2,20 +2,21 @@
 
 #include <windows.h>
 #include <algorithm>
+#include <cwchar>
 
 namespace luna {
 namespace {
 
-bool englishInterface = false;
+CatalogLanguage interfaceLanguage = CatalogLanguage::Russian;
 const wchar_t* const SettingsKey = L"Software\\LunaCatalog";
 
 LanguagePreferences DetectLanguagePreferences() {
     switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
-    case LANG_RUSSIAN: return {false, CatalogLanguage::Russian};
-    case LANG_UKRAINIAN: return {true, CatalogLanguage::Ukrainian};
-    case LANG_BELARUSIAN: return {true, CatalogLanguage::Belarusian};
-    case LANG_KAZAK: return {true, CatalogLanguage::Kazakh};
-    default: return {true, CatalogLanguage::English};
+    case LANG_RUSSIAN: return {CatalogLanguage::Russian, CatalogLanguage::Russian};
+    case LANG_UKRAINIAN: return {CatalogLanguage::Ukrainian, CatalogLanguage::Ukrainian};
+    case LANG_BELARUSIAN: return {CatalogLanguage::Belarusian, CatalogLanguage::Belarusian};
+    case LANG_KAZAK: return {CatalogLanguage::Kazakh, CatalogLanguage::Kazakh};
+    default: return {CatalogLanguage::English, CatalogLanguage::English};
     }
 }
 
@@ -50,11 +51,13 @@ LanguagePreferences ReadLanguagePreferences() {
                                   reinterpret_cast<BYTE*>(value), &size);
         RegCloseKey(key);
         if (result == ERROR_SUCCESS && type == REG_SZ && value[2] == L'|') {
-            const bool english = value[0] == L'e' && value[1] == L'n';
-            const bool russian = value[0] == L'r' && value[1] == L'u';
-            for (const auto& locale : CatalogLocales()) {
-                if ((english || russian) && lstrcmpiW(value + 3, locale.code) == 0)
-                    return {english, locale.language};
+            const wchar_t interfaceCode[] = {value[0], value[1], L'\0'};
+            for (const auto& ui : CatalogLocales()) {
+                if (lstrcmpiW(interfaceCode, ui.code) != 0) continue;
+                for (const auto& catalog : CatalogLocales()) {
+                    if (lstrcmpiW(value + 3, catalog.code) == 0)
+                        return {ui.language, catalog.language};
+                }
             }
         }
     }
@@ -67,7 +70,8 @@ LanguagePreferences ReadLanguagePreferences() {
 
 bool SaveLanguagePreferences(const LanguagePreferences& settings) {
     const wchar_t* code = Locale(settings.catalog).code;
-    const wchar_t value[] = {settings.englishInterface ? L'e' : L'r', settings.englishInterface ? L'n' : L'u',
+    const wchar_t* ui = Locale(settings.ui).code;
+    const wchar_t value[] = {ui[0], ui[1],
                              L'|', code[0], code[1], L'\0'};
     HKEY key = nullptr;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, SettingsKey, 0, nullptr, 0, KEY_SET_VALUE,
@@ -78,8 +82,36 @@ bool SaveLanguagePreferences(const LanguagePreferences& settings) {
     return result == ERROR_SUCCESS;
 }
 
-void SetEnglishInterface(bool enabled) { englishInterface = enabled; }
-bool EnglishInterface() { return englishInterface; }
-const wchar_t* Tr(const wchar_t* russian, const wchar_t* english) { return EnglishInterface() ? english : russian; }
+void SetInterfaceLanguage(CatalogLanguage language) { interfaceLanguage = language; }
+CatalogLanguage InterfaceLanguage() { return interfaceLanguage; }
+
+const wchar_t* Tr(const wchar_t* russian, const wchar_t* english) {
+    if (interfaceLanguage == CatalogLanguage::Russian) return russian;
+    if (interfaceLanguage == CatalogLanguage::English) return english;
+    struct Translation {
+        const wchar_t* russian;
+        const wchar_t* english;
+        const wchar_t* ukrainian;
+        const wchar_t* belarusian;
+        const wchar_t* kazakh;
+    };
+    static const Translation translations[] = {
+#include "interface_translations.inc"
+    };
+    const auto less = [](const Translation& left, const Translation& right) {
+        const int compare = std::wcscmp(left.russian, right.russian);
+        return compare < 0 || (compare == 0 && std::wcscmp(left.english, right.english) < 0);
+    };
+    const Translation key = {russian, english, nullptr, nullptr, nullptr};
+    const auto end = translations + sizeof(translations) / sizeof(translations[0]);
+    const auto found = std::lower_bound(translations, end, key, less);
+    if (found == end || less(key, *found)) return english;
+    switch (interfaceLanguage) {
+    case CatalogLanguage::Ukrainian: return found->ukrainian;
+    case CatalogLanguage::Belarusian: return found->belarusian;
+    case CatalogLanguage::Kazakh: return found->kazakh;
+    default: return english;
+    }
+}
 
 }

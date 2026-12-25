@@ -12,7 +12,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "bin"
 RUNTIME = ROOT / "third_party/curl/xp-runtime-8.20.0.zip"
-CLIENT_FILES = ("LunaCatalog.exe", "LunaCatalog-ru.chm", "LunaCatalog-en.chm", "cacert.pem")
+HELP_FILES = tuple(f"LunaCatalog-{locale}.chm" for locale in ("ru", "en", "uk", "be", "kk"))
+CLIENT_FILES = ("LunaCatalog.exe", "cacert.pem", *HELP_FILES)
 README_FILES = ("README.md", "README.ru.md")
 INSTALLER_FILES = (
     "LunaCat.ico",

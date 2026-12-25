@@ -13,7 +13,7 @@ struct CatalogLocale {
 };
 
 struct LanguagePreferences {
-    bool englishInterface = false;
+    CatalogLanguage ui = CatalogLanguage::Russian;
     CatalogLanguage catalog = CatalogLanguage::Russian;
 };
 
@@ -21,8 +21,8 @@ const std::vector<CatalogLocale>& CatalogLocales();
 const CatalogLocale& Locale(CatalogLanguage language);
 LanguagePreferences ReadLanguagePreferences();
 bool SaveLanguagePreferences(const LanguagePreferences& settings);
-void SetEnglishInterface(bool enabled);
-bool EnglishInterface();
+void SetInterfaceLanguage(CatalogLanguage language);
+CatalogLanguage InterfaceLanguage();
 const wchar_t* Tr(const wchar_t* russian, const wchar_t* english);
 
 }

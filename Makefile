@@ -14,7 +14,7 @@ LDLIBS += -lcomctl32 -lcomdlg32 -lshell32 -ladvapi32 -lcrypt32 -lole32 -lgdiplus
 objects = obj/main.o obj/server_config.o obj/localization.o obj/description.o obj/md4c.o obj/catalog.o obj/distribution.o obj/miniz.o obj/catalog_cache.o obj/sqlite3.o obj/transport.o obj/shell_pane.o obj/lunacatalog.res.o
 
 .PHONY: all clean
-all: bin/LunaCatalog.exe bin/LunaCatalog-ru.chm bin/LunaCatalog-en.chm
+all: bin/LunaCatalog.exe $(foreach locale,ru en uk be kk,bin/LunaCatalog-$(locale).chm)
 
 bin/LunaCatalog-%.chm: help/LunaCatalog-%.chm | bin
 ifeq ($(OS),Windows_NT)

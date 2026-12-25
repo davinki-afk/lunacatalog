@@ -91,25 +91,26 @@ constexpr DWORD DefaultSearchFields = SearchAppTitle | SearchCollectionTitle | S
 struct SearchOption {
     int control;
     SearchField field;
+    const wchar_t* russian;
     const wchar_t* english;
 };
 
 constexpr SearchOption SearchOptions[] = {
-    {IDC_SEARCH_APP_TITLE, SearchAppTitle, L"Title"},
-    {IDC_SEARCH_APP_SLOGAN, SearchAppSlogan, L"Tagline"},
-    {IDC_SEARCH_APP_DESCRIPTION, SearchAppDescription, L"Description"},
-    {IDC_SEARCH_APP_REQUIREMENTS, SearchAppRequirements, L"Requirements"},
-    {IDC_SEARCH_APP_PLATFORMS, SearchAppPlatforms, L"Platforms"},
-    {IDC_SEARCH_APP_AUTHOR, SearchAppAuthor, L"Author"},
-    {IDC_SEARCH_APP_PUBLISHER, SearchAppPublisher, L"Publisher"},
-    {IDC_SEARCH_APP_VERSION, SearchAppVersion, L"Version"},
-    {IDC_SEARCH_APP_REVIEWS, SearchAppReviews, L"Loaded reviews"},
-    {IDC_SEARCH_COLLECTION_TITLE, SearchCollectionTitle, L"Title"},
-    {IDC_SEARCH_COLLECTION_DESCRIPTION, SearchCollectionDescription, L"Description"},
-    {IDC_SEARCH_COLLECTION_OWNER, SearchCollectionOwner, L"Author"},
-    {IDC_SEARCH_USER_NAME, SearchUserName, L"Username"},
-    {IDC_SEARCH_USER_DESCRIPTION, SearchUserDescription, L"Profile description"},
-    {IDC_SEARCH_USER_APPS, SearchUserApps, L"Published apps"}
+    {IDC_SEARCH_APP_TITLE, SearchAppTitle, L"Название", L"Title"},
+    {IDC_SEARCH_APP_SLOGAN, SearchAppSlogan, L"Слоган", L"Tagline"},
+    {IDC_SEARCH_APP_DESCRIPTION, SearchAppDescription, L"Описание", L"Description"},
+    {IDC_SEARCH_APP_REQUIREMENTS, SearchAppRequirements, L"Требования", L"Requirements"},
+    {IDC_SEARCH_APP_PLATFORMS, SearchAppPlatforms, L"Платформы", L"Platforms"},
+    {IDC_SEARCH_APP_AUTHOR, SearchAppAuthor, L"Автор", L"Author"},
+    {IDC_SEARCH_APP_PUBLISHER, SearchAppPublisher, L"Издатель", L"Publisher"},
+    {IDC_SEARCH_APP_VERSION, SearchAppVersion, L"Версия", L"Version"},
+    {IDC_SEARCH_APP_REVIEWS, SearchAppReviews, L"Загруженные отзывы", L"Loaded reviews"},
+    {IDC_SEARCH_COLLECTION_TITLE, SearchCollectionTitle, L"Название", L"Title"},
+    {IDC_SEARCH_COLLECTION_DESCRIPTION, SearchCollectionDescription, L"Описание", L"Description"},
+    {IDC_SEARCH_COLLECTION_OWNER, SearchCollectionOwner, L"Автор", L"Author"},
+    {IDC_SEARCH_USER_NAME, SearchUserName, L"Имя", L"Username"},
+    {IDC_SEARCH_USER_DESCRIPTION, SearchUserDescription, L"Описание профиля", L"Profile description"},
+    {IDC_SEARCH_USER_APPS, SearchUserApps, L"Опубликованные приложения", L"Published apps"}
 };
 
 struct UserSearchBatch {
@@ -9631,8 +9632,8 @@ private:
         UpdateCommands();
     }
 
-    static CatalogLanguage SelectedCatalogLanguage(HWND page, CatalogLanguage fallback) {
-        const auto combo = GetDlgItem(page, IDC_CATALOG_LANGUAGE);
+    static CatalogLanguage SelectedLanguage(HWND page, int control, CatalogLanguage fallback) {
+        const auto combo = GetDlgItem(page, control);
         const auto index = SendMessageW(combo, CB_GETCURSEL, 0, 0);
         if (index == CB_ERR) return fallback;
         const auto value = SendMessageW(combo, CB_GETITEMDATA, index, 0);
@@ -9640,9 +9641,8 @@ private:
     }
 
     static LanguagePreferences SelectedLanguages(HWND page, const LanguagePreferences& current) {
-        const auto selected = SendDlgItemMessageW(page, IDC_UI_LANGUAGE, CB_GETCURSEL, 0, 0);
-        return {selected == CB_ERR ? current.englishInterface : selected == 1,
-                SelectedCatalogLanguage(page, current.catalog)};
+        return {SelectedLanguage(page, IDC_UI_LANGUAGE, current.ui),
+                SelectedLanguage(page, IDC_CATALOG_LANGUAGE, current.catalog)};
     }
 
     static bool SelectedLunaStoreMenuLogo(HWND page, bool current) {
@@ -9651,7 +9651,7 @@ private:
     }
 
     static bool LanguageSettingsChanged(const LanguagePreferences& selected, const LanguagePreferences& current) {
-        return selected.englishInterface != current.englishInterface || selected.catalog != current.catalog;
+        return selected.ui != current.ui || selected.catalog != current.catalog;
     }
 
     void FillCatalogLanguages(CatalogLanguage desired) {
@@ -9685,7 +9685,7 @@ private:
             [this](std::vector<CatalogLanguage> languages, const std::wstring&) {
                 verifiedCatalogLanguages_ = std::move(languages);
                 if (!languageSettingsPage_) return;
-                const auto desired = SelectedCatalogLanguage(languageSettingsPage_, languagePreferences_.catalog);
+                const auto desired = SelectedLanguage(languageSettingsPage_, IDC_CATALOG_LANGUAGE, languagePreferences_.catalog);
                 FillCatalogLanguages(desired);
                 const auto dialog = GetParent(languageSettingsPage_);
                 auto* settings = reinterpret_cast<SettingsDialog*>(GetWindowLongPtrW(dialog, DWLP_USER));
@@ -10064,56 +10064,55 @@ private:
     }
 
     static void LocalizeSettings(HWND dialog, const SettingsDialog& settings) {
-        if (!EnglishInterface()) return;
-        SetWindowTextW(dialog, L"Settings");
-        SetDlgItemTextW(dialog, IDOK, L"OK");
-        SetDlgItemTextW(dialog, IDCANCEL, L"Cancel");
-        SetDlgItemTextW(dialog, IDC_SETTINGS_APPLY, L"Apply");
+        SetWindowTextW(dialog, Tr(L"Настройки программы", L"Settings"));
+        SetDlgItemTextW(dialog, IDOK, Tr(L"ОК", L"OK"));
+        SetDlgItemTextW(dialog, IDCANCEL, Tr(L"Отмена", L"Cancel"));
+        SetDlgItemTextW(dialog, IDC_SETTINGS_APPLY, Tr(L"Применить", L"Apply"));
         const auto language = settings.pages[0];
-        SetDlgItemTextW(language, IDC_UI_LANGUAGE_GROUP, L"Interface language");
-        SetDlgItemTextW(language, IDC_CATALOG_LANGUAGE_GROUP, L"Catalog language");
-        SetDlgItemTextW(language, IDC_MENU_LOGO_GROUP, L"Loading indicator icon");
-        SetDlgItemTextW(language, IDC_UI_LANGUAGE_NOTE, L"The interface language changes after restarting.");
+        SetDlgItemTextW(language, IDC_UI_LANGUAGE_GROUP, Tr(L"Язык интерфейса", L"Interface language"));
+        SetDlgItemTextW(language, IDC_CATALOG_LANGUAGE_GROUP, Tr(L"Язык каталога", L"Catalog language"));
+        SetDlgItemTextW(language, IDC_MENU_LOGO_GROUP, Tr(L"Значок индикатора загрузки", L"Loading indicator icon"));
+        SetDlgItemTextW(language, IDC_UI_LANGUAGE_NOTE, Tr(L"Язык интерфейса меняется после перезапуска.", L"The interface language changes after restarting."));
         const auto distributions = settings.pages[1];
-        SetDlgItemTextW(distributions, IDC_DOWNLOAD_FOLDER_GROUP, L"Downloads folder");
-        SetDlgItemTextW(distributions, IDC_BROWSE_FOLDER, L"Browse…");
-        SetDlgItemTextW(distributions, IDC_DEFAULT_FOLDER, L"Default");
-        SetDlgItemTextW(distributions, IDC_DISTRIBUTION_ACTION_GROUP, L"After downloading");
-        SetDlgItemTextW(distributions, IDC_DELETE_INSTALLER, L"Delete the downloaded file after a successful installation");
+        SetDlgItemTextW(distributions, IDC_DOWNLOAD_FOLDER_GROUP, Tr(L"Папка загрузок", L"Downloads folder"));
+        SetDlgItemTextW(distributions, IDC_BROWSE_FOLDER, Tr(L"Обзор…", L"Browse…"));
+        SetDlgItemTextW(distributions, IDC_DEFAULT_FOLDER, Tr(L"По умолчанию", L"Default"));
+        SetDlgItemTextW(distributions, IDC_DISTRIBUTION_ACTION_GROUP, Tr(L"После скачивания", L"After downloading"));
+        SetDlgItemTextW(distributions, IDC_DELETE_INSTALLER, Tr(L"Удалять скачанный файл после успешной установки", L"Delete the downloaded file after a successful installation"));
         const auto cache = settings.pages[2];
-        SetDlgItemTextW(cache, IDC_CACHE_LIFETIME_GROUP, L"Cache retention");
-        SetDlgItemTextW(cache, IDC_CACHE_CATALOG_LABEL, L"Application list");
-        SetDlgItemTextW(cache, IDC_CACHE_ICONS_LABEL, L"Icons");
-        SetDlgItemTextW(cache, IDC_CACHE_SCREENSHOTS_LABEL, L"Screenshots and banners");
-        SetDlgItemTextW(cache, IDC_CACHE_DISTRIBUTIONS_LABEL, L"Distributions");
-        SetDlgItemTextW(cache, IDC_CACHE_COLLECTIONS_LABEL, L"Collections");
-        SetDlgItemTextW(cache, IDC_CACHE_USERS_LABEL, L"Users");
-        SetDlgItemTextW(cache, IDC_CACHE_DATABASE_GROUP, L"Database");
-        SetDlgItemTextW(cache, IDC_CACHE_OPTIMIZE, L"Optimize database");
-        SetDlgItemTextW(settings.pages[3], IDC_PLATFORM_AUTO, L"Detect the platform automatically");
+        SetDlgItemTextW(cache, IDC_CACHE_LIFETIME_GROUP, Tr(L"Срок хранения кэша", L"Cache retention"));
+        SetDlgItemTextW(cache, IDC_CACHE_CATALOG_LABEL, Tr(L"Список приложений", L"Application list"));
+        SetDlgItemTextW(cache, IDC_CACHE_ICONS_LABEL, Tr(L"Иконки", L"Icons"));
+        SetDlgItemTextW(cache, IDC_CACHE_SCREENSHOTS_LABEL, Tr(L"Скриншоты и баннеры", L"Screenshots and banners"));
+        SetDlgItemTextW(cache, IDC_CACHE_DISTRIBUTIONS_LABEL, Tr(L"Дистрибуции", L"Distributions"));
+        SetDlgItemTextW(cache, IDC_CACHE_COLLECTIONS_LABEL, Tr(L"Коллекции", L"Collections"));
+        SetDlgItemTextW(cache, IDC_CACHE_USERS_LABEL, Tr(L"Пользователи", L"Users"));
+        SetDlgItemTextW(cache, IDC_CACHE_DATABASE_GROUP, Tr(L"База данных", L"Database"));
+        SetDlgItemTextW(cache, IDC_CACHE_OPTIMIZE, Tr(L"Оптимизировать базы", L"Optimize database"));
+        SetDlgItemTextW(settings.pages[3], IDC_PLATFORM_AUTO, Tr(L"Определять платформу автоматически", L"Detect the platform automatically"));
         const auto server = settings.pages[4];
-        SetDlgItemTextW(server, IDC_SERVER_API_LABEL, L"API address (HTTP/HTTPS)");
-        SetDlgItemTextW(server, IDC_SERVER_WEBSITE_LABEL, L"Website address (optional)");
-        SetDlgItemTextW(server, IDC_SERVER_NATIVE_CA, L"Also use Windows trusted root certificates");
-        SetDlgItemTextW(server, IDC_SERVER_CA_LABEL, L"Root certificate file (PEM, optional)");
-        SetDlgItemTextW(server, IDC_SERVER_CA_BROWSE, L"Browse…");
-        SetDlgItemTextW(server, IDC_SERVER_PROXY_TYPE_LABEL, L"Proxy type");
-        SetDlgItemTextW(server, IDC_SERVER_PROXY_ADDRESS_LABEL, L"Proxy address (host:port)");
-        SetDlgItemTextW(server, IDC_SERVER_CHECK, L"Check API");
-        SetDlgItemTextW(server, IDC_SERVER_DEFAULT, L"Restore defaults");
-        SetDlgItemTextW(server, IDC_SERVER_RESTART, L"Server changes take effect after restart.");
+        SetDlgItemTextW(server, IDC_SERVER_API_LABEL, Tr(L"Адрес API (HTTP/HTTPS)", L"API address (HTTP/HTTPS)"));
+        SetDlgItemTextW(server, IDC_SERVER_WEBSITE_LABEL, Tr(L"Адрес сайта (необязательно)", L"Website address (optional)"));
+        SetDlgItemTextW(server, IDC_SERVER_NATIVE_CA, Tr(L"Также использовать доверенные сертификаты Windows", L"Also use Windows trusted root certificates"));
+        SetDlgItemTextW(server, IDC_SERVER_CA_LABEL, Tr(L"Файл корневых сертификатов (PEM, необязательно)", L"Root certificate file (PEM, optional)"));
+        SetDlgItemTextW(server, IDC_SERVER_CA_BROWSE, Tr(L"Обзор…", L"Browse…"));
+        SetDlgItemTextW(server, IDC_SERVER_PROXY_TYPE_LABEL, Tr(L"Тип прокси", L"Proxy type"));
+        SetDlgItemTextW(server, IDC_SERVER_PROXY_ADDRESS_LABEL, Tr(L"Адрес прокси (хост:порт)", L"Proxy address (host:port)"));
+        SetDlgItemTextW(server, IDC_SERVER_CHECK, Tr(L"Проверить API", L"Check API"));
+        SetDlgItemTextW(server, IDC_SERVER_DEFAULT, Tr(L"По умолчанию", L"Restore defaults"));
+        SetDlgItemTextW(server, IDC_SERVER_RESTART, Tr(L"Настройки сервера действуют после перезапуска.", L"Server changes take effect after restart."));
         const auto updates = settings.pages[5];
-        SetDlgItemTextW(updates, IDC_UPDATE_AUTO, L"Check for updates at startup");
-        SetDlgItemTextW(updates, IDC_UPDATE_SOURCE_LABEL, L"Update source");
-        SetDlgItemTextW(updates, IDC_UPDATE_NOTE, L"Use the Tools menu to check manually.");
+        SetDlgItemTextW(updates, IDC_UPDATE_AUTO, Tr(L"Проверять обновления при запуске", L"Check for updates at startup"));
+        SetDlgItemTextW(updates, IDC_UPDATE_SOURCE_LABEL, Tr(L"Источник обновлений", L"Update source"));
+        SetDlgItemTextW(updates, IDC_UPDATE_NOTE, Tr(L"Ручная проверка доступна в меню «Инструменты».", L"Use the Tools menu to check manually."));
         const auto search = settings.pages[6];
-        SetDlgItemTextW(search, IDC_SEARCH_APPS_GROUP, L"Applications");
-        SetDlgItemTextW(search, IDC_SEARCH_COLLECTIONS_GROUP, L"Collections");
-        SetDlgItemTextW(search, IDC_SEARCH_USERS_GROUP, L"Users");
+        SetDlgItemTextW(search, IDC_SEARCH_APPS_GROUP, Tr(L"Приложения", L"Applications"));
+        SetDlgItemTextW(search, IDC_SEARCH_COLLECTIONS_GROUP, Tr(L"Коллекции", L"Collections"));
+        SetDlgItemTextW(search, IDC_SEARCH_USERS_GROUP, Tr(L"Пользователи", L"Users"));
         SetDlgItemTextW(search, IDC_SEARCH_REVIEWS_NOTE,
-                        L"Reviews become searchable after opening the application's page in the current session.");
+                        Tr(L"Отзывы доступны для поиска после открытия карточки приложения в текущем сеансе.", L"Reviews become searchable after opening the application's page in the current session."));
         for (const auto& option : SearchOptions)
-            SetDlgItemTextW(search, option.control, option.english);
+            SetDlgItemTextW(search, option.control, Tr(option.russian, option.english));
     }
 
     static void ShowSettingsPage(HWND dialog, const SettingsDialog& settings) {
@@ -10197,9 +10196,13 @@ private:
                                self.searchFields_ & option.field ? BST_CHECKED : BST_UNCHECKED);
             self.languageSettingsPage_ = settings.pages[0];
             const auto uiLanguage = GetDlgItem(self.languageSettingsPage_, IDC_UI_LANGUAGE);
-            for (const auto label : {Locale(CatalogLanguage::Russian).name, Locale(CatalogLanguage::English).name})
-                SendMessageW(uiLanguage, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
-            SendMessageW(uiLanguage, CB_SETCURSEL, self.languagePreferences_.englishInterface ? 1 : 0, 0);
+            for (const auto& locale : CatalogLocales()) {
+                const auto row = SendMessageW(uiLanguage, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(locale.name));
+                if (row < 0) continue;
+                SendMessageW(uiLanguage, CB_SETITEMDATA, row, static_cast<LPARAM>(locale.language));
+                if (locale.language == self.languagePreferences_.ui)
+                    SendMessageW(uiLanguage, CB_SETCURSEL, row, 0);
+            }
             const auto menuLogo = GetDlgItem(self.languageSettingsPage_, IDC_MENU_LOGO);
             for (const auto* label : {L"Windows XP", L"LunaStore"})
                 SendMessageW(menuLogo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
@@ -10350,7 +10353,12 @@ private:
             OPENFILENAMEW options{};
             options.lStructSize = sizeof(options);
             options.hwndOwner = dialog;
-            options.lpstrFilter = L"PEM (*.pem;*.crt;*.cer)\0*.pem;*.crt;*.cer\0All files (*.*)\0*.*\0";
+            constexpr wchar_t pemFilter[] = L"PEM (*.pem;*.crt;*.cer)\0*.pem;*.crt;*.cer\0";
+            constexpr wchar_t allFilesPattern[] = L"\0*.*\0";
+            std::wstring filters(pemFilter, ARRAYSIZE(pemFilter) - 1);
+            filters += Tr(L"Все файлы (*.*)", L"All files (*.*)");
+            filters.append(allFilesPattern, ARRAYSIZE(allFilesPattern) - 1);
+            options.lpstrFilter = filters.c_str();
             options.lpstrFile = path;
             options.nMaxFile = ARRAYSIZE(path);
             options.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
@@ -11498,7 +11506,10 @@ private:
         if (length && length < ARRAYSIZE(module)) {
             std::wstring path(module, length);
             path.resize(path.find_last_of(L'\\') + 1);
-            path += EnglishInterface() ? L"LunaCatalog-en.chm" : L"LunaCatalog-ru.chm";
+            const auto directory = path;
+            path += std::wstring(L"LunaCatalog-") + Locale(InterfaceLanguage()).code + L".chm";
+            if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
+                path = directory + L"LunaCatalog-en.chm";
             if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
                 if (!htmlHelp_) {
                     wchar_t systemDirectory[MAX_PATH] = {};
@@ -12015,7 +12026,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     int result = 1;
     try {
         const auto languages = ReadLanguagePreferences();
-        SetEnglishInterface(languages.englishInterface);
+        SetInterfaceLanguage(languages.ui);
         ActiveServer();
         Window client(instance, languages);
         const auto window = client.Create(show);
