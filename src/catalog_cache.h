@@ -53,6 +53,7 @@ template<class T>
 struct CachedList {
     bool found = false;
     std::vector<T> items;
+    bool needsRefresh = false;
 };
 
 CachedList<Distribution> ReadCachedDistributions(CatalogLanguage language, int app);

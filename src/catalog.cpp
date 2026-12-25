@@ -69,6 +69,10 @@ std::wstring PlatformNames(const Json& item) {
 App ReadApp(const Json& item) {
     App app;
     app.id = item.at("id").get<int>();
+    const auto parent = item.find("parent_app_id");
+    if (parent != item.end() && parent->is_number_integer()) app.parentAppId = parent->get<int>();
+    const auto hasAddons = item.find("has_addons");
+    if (hasAddons != item.end() && hasAddons->is_boolean() && !hasAddons->get<bool>()) app.addonCount = 0;
     app.title = String(item, "title");
     if (app.title.empty()) app.title = Tr(L"Приложение ", L"Application ") + std::to_wstring(app.id);
     app.author = String(item, "original_author");
@@ -546,6 +550,25 @@ std::vector<Category> Store::Categories(const Transfer& transfer) const {
     }
 }
 
+std::vector<App> Store::Addons(int appId, const Transfer& transfer) const {
+    const auto path = AppPath(appId) + L"addons/";
+    constexpr int pageSize = 100;
+    std::vector<App> apps;
+    std::unordered_set<int> ids;
+    for (int offset = 0;;) {
+        auto page = ReadPage<App>(Json::parse(http_.Get(ListUrl(path, pageSize, offset), JsonLimit, transfer)), ReadApp);
+        for (auto& app : page.items) {
+            if (app.parentAppId <= 0) app.parentAppId = appId;
+            if (!ids.insert(app.id).second)
+                throw std::wstring(Tr(L"Список аддонов изменился во время загрузки. Нажмите «Обновить».",
+                                      L"The add-on list changed during loading. Click Refresh."));
+            apps.push_back(std::move(app));
+        }
+        if (!page.hasNext || WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) return apps;
+        offset += static_cast<int>(page.items.size());
+    }
+}
+
 std::vector<App> Store::Apps(int category, const Transfer& transfer) const {
     const auto path = category == 0 ? L"apps/" : L"categories/" + std::to_wstring(category) + L"/apps/";
     const char* operation = category == 0 ? "v3_apps_list" : "v3_categories_apps_list";
@@ -764,6 +787,8 @@ Distribution ReadDistribution(const Json& item) {
     build.version = String(item, "version");
     if (build.version.empty()) build.version = Tr(L"Сборка ", L"Build ") + std::to_wstring(build.id);
     build.platforms = PlatformNames(item);
+    build.language = String(item, "language");
+    build.languageKnown = true;
     build.published = String(item, "published");
     auto notes = ReadReleaseNotes(item);
     build.notes = std::move(notes.text);
@@ -1053,6 +1078,18 @@ AppDetails Store::Details(int id, const Transfer& transfer, const std::vector<Di
     result.detailsError = read([&] {
         result.app = ReadDetailedApp(DetailBatchBody(batch, "details", http_, ApiBase() + path, transfer));
     });
+    if (result.detailsError.empty() && result.app.parentAppId <= 0 && result.app.addonCount < 0) {
+        read([&] {
+            constexpr int previewSize = 4;
+            auto page = ReadPage<App>(Json::parse(http_.Get(ListUrl(path + L"addons/", previewSize, 0),
+                                                             JsonLimit, transfer)), ReadApp);
+            if (page.items.size() > previewSize) page.items.resize(previewSize);
+            for (auto& addon : page.items)
+                if (addon.parentAppId <= 0) addon.parentAppId = id;
+            result.app.addonCount = page.count;
+            result.addonPreview = std::move(page.items);
+        });
+    }
     if (result.detailsError.empty() && result.app.reviewCount != 0) {
         const auto reviewsPath = path + L"reviews/";
         result.app.reviewsUnavailable = !read([&] {

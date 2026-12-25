@@ -40,7 +40,7 @@ using namespace luna;
 
 enum Control {
     Back = 100, Refresh, Open, Save, CancelDownload, Exit,
-    Categories, Tiles, Builds, ToggleCategories, ExplorerTiles, StoreCards, ViewMenu, Up, Forward, Home, Downloads, DownloadList, DownloadStop, DownloadRetry, DownloadFolder, Install, DeveloperSite, About, Settings, DownloadHistoryMenu, DownloadHistoryRemove, DownloadHistoryClear, QueueDistribution, DownloadStart, AddToDownloads, DownloadPause, CatalogSearch, RunCatalogSearch, CatalogIcons, CatalogList, CatalogDetails, CatalogDetailsLarge, CopyAppLink, Account, ReviewStars, ReviewTextEdit, ReviewSave, ReviewDelete, ReviewSignIn, MyProfile, Notifications, Collections, AddDefaultCollection, PickCollections, CheckUpdates, CheckUpdatesOnStartup, OpenInLunaStore, HelpContents, MenuHeightSpacer
+    Categories, Tiles, Builds, ToggleCategories, ExplorerTiles, StoreCards, ViewMenu, Up, Forward, Home, Downloads, DownloadList, DownloadStop, DownloadRetry, DownloadFolder, Install, DeveloperSite, About, Settings, DownloadHistoryMenu, DownloadHistoryRemove, DownloadHistoryClear, QueueDistribution, DownloadStart, AddToDownloads, DownloadPause, CatalogSearch, RunCatalogSearch, CatalogIcons, CatalogList, CatalogDetails, CatalogDetailsLarge, CopyAppLink, Account, ReviewStars, ReviewTextEdit, ReviewSave, ReviewDelete, ReviewSignIn, MyProfile, Notifications, Collections, AddDefaultCollection, PickCollections, CheckUpdates, CheckUpdatesOnStartup, OpenInLunaStore, HelpContents, MenuHeightSpacer, AppAddons
 };
 
 constexpr UINT_PTR PollTimer = 1;
@@ -541,6 +541,7 @@ public:
         if (downloadActionsTheme_) CloseThemeData(downloadActionsTheme_);
         if (paneInstallIcon_) DestroyIcon(paneInstallIcon_);
         if (paneWebsiteIcon_) DestroyIcon(paneWebsiteIcon_);
+        if (paneAddonsIcon_) DestroyIcon(paneAddonsIcon_);
         if (paneLunaStoreLogo_) DeleteObject(paneLunaStoreLogo_);
         if (paneAccountIcons_) DeleteObject(paneAccountIcons_);
         if (installArrow_) DeleteObject(installArrow_);
@@ -869,13 +870,14 @@ private:
         if (ShowingApplication()) {
             if (link == paneWebsite_) row.top += height;
             if (link == paneLunaStore_) row.top += 2 * height;
+            if (link == paneAddons_) row.top += 3 * height;
         }
         row.bottom = row.top + height;
         return row;
     }
 
     HWND HitPageAction(POINT point) const {
-        for (auto link : {paneInstall_, paneWebsite_, paneLunaStore_}) {
+        for (auto link : {paneInstall_, paneWebsite_, paneLunaStore_, paneAddons_}) {
             if (!ShowingPageAction(link)) continue;
             const auto row = PageActionRect(link);
             if (PtInRect(&row, point)) return link;
@@ -1314,6 +1316,8 @@ private:
             return false;
         detailBar_ = ControlWindow(L"SCROLLBAR", Tr(L"Прокрутка приложения", L"Scroll application"), WS_VISIBLE | SBS_VERT, 0, 0, detailPanel_);
         detailInstall_ = ControlWindow(L"BUTTON", Tr(L"Установить…", L"Install…"), WS_CLIPSIBLINGS | WS_TABSTOP | BS_OWNERDRAW, Install, 0, detailPanel_);
+        detailAllAddons_ = ControlWindow(L"BUTTON", Tr(L"Все аддоны", L"All add-ons"),
+            WS_CLIPSIBLINGS | WS_TABSTOP | BS_OWNERDRAW, AppAddons, 0, detailPanel_);
         detailAddCollection_ = ControlWindow(L"BUTTON", Tr(L"Добавить", L"Add"),
             WS_CLIPSIBLINGS | WS_TABSTOP | BS_OWNERDRAW, AddDefaultCollection, 0, detailPanel_);
         detailPickCollections_ = ControlWindow(L"BUTTON", Tr(L"в коллекцию", L"to collection"),
@@ -1336,9 +1340,13 @@ private:
         paneWebsite_ = ControlWindow(L"BUTTON", Tr(L"Сайт разработчика", L"Developer website"), WS_TABSTOP | BS_OWNERDRAW, DeveloperSite, 0, pane_);
         paneLunaStore_ = ControlWindow(L"BUTTON", Tr(L"Открыть в LunaStore", L"Open in LunaStore"),
                                       WS_TABSTOP | BS_OWNERDRAW, OpenInLunaStore, 0, pane_);
+        paneAddons_ = ControlWindow(L"BUTTON", Tr(L"Аддоны", L"Add-ons"),
+                                    WS_TABSTOP | BS_OWNERDRAW, AppAddons, 0, pane_);
+        paneAddonsIcon_ = reinterpret_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(IDI_APP_ADDONS), IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
         paneInstallIcon_ = ShellIcon(L"package.msi", FILE_ATTRIBUTE_NORMAL, true);
         paneWebsiteIcon_ = ShellIcon(L"website.url", FILE_ATTRIBUTE_NORMAL, true);
-        for (auto link : {paneInstall_, paneWebsite_, paneLunaStore_, detailInstall_, reviewDelete_, reviewSave_}) {
+        for (auto link : {paneInstall_, paneWebsite_, paneLunaStore_, paneAddons_, detailInstall_, reviewDelete_, reviewSave_}) {
             if (!link || !SetWindowSubclass(link, ActionLinkDispatch, 1, reinterpret_cast<DWORD_PTR>(this)))
                 return false;
         }
@@ -1369,7 +1377,7 @@ private:
             if (const auto* bytes = static_cast<const char*>(LockResource(loaded)))
                 paneAccountIcons_ = PictureBitmap(std::string(bytes, SizeofResource(instance_, accountIcons)), 24, 650);
         }
-        for (auto control : {detailInstall_, detailAddCollection_, detailPickCollections_, reviewStars_, reviewText_, reviewSave_, reviewDelete_, reviewSignIn_}) {
+        for (auto control : {detailInstall_, detailAllAddons_, detailAddCollection_, detailPickCollections_, reviewStars_, reviewText_, reviewSave_, reviewDelete_, reviewSignIn_}) {
             if (!control || !SetWindowSubclass(control, DetailChildDispatch, 1, reinterpret_cast<DWORD_PTR>(this)))
                 return false;
         }
@@ -1487,6 +1495,9 @@ private:
         } else if (ShowingCollectionOverview()) {
             DrawPageHeading(dc, client, collectionsOwner_ ? Tr(L"Коллекции пользователя", L"User collections") :
                                                              Tr(L"Мои коллекции", L"My collections"));
+        } else if (addonsParent_.id && !detail_) {
+            const auto title = AddonsTitle(addonsParent_);
+            DrawPageHeading(dc, client, title.c_str());
         } else if (home_) {
             const auto title = accountSession_ && !accountName_.empty() ?
                 Tr(L"Добро пожаловать, ", L"Welcome, ") + accountName_ + L"!" :
@@ -2272,6 +2283,7 @@ private:
         RefreshDownloadTheme();
         UpdateMenuBackground(true);
         detailInstallSnapshot_.Invalidate();
+        detailAllAddonsSnapshot_.Invalidate();
         detailAddCollectionSnapshot_.Invalidate();
         detailPickCollectionsSnapshot_.Invalidate();
         reviewStarsSnapshot_.Invalidate();
@@ -2279,7 +2291,7 @@ private:
         reviewDeleteSnapshot_.Invalidate();
         if (accountTree_) InvalidateRect(accountTree_, nullptr, FALSE);
         for (auto& measure : paneDetailsMeasures_) measure.width = 0;
-        for (auto control : {paneInstall_, paneWebsite_, paneLunaStore_, detailInstall_, reviewStars_, reviewSave_, reviewDelete_}) {
+        for (auto control : {paneInstall_, paneWebsite_, paneLunaStore_, paneAddons_, detailInstall_, reviewStars_, reviewSave_, reviewDelete_}) {
             if (control) InvalidateRect(control, nullptr, FALSE);
         }
         sidebarTheme_ = pane_ && visualStyles ? OpenThemeData(pane_, L"ExplorerBar") : nullptr;
@@ -2427,7 +2439,7 @@ private:
     }
 
     int PageActionRows() const {
-        return ShowingApplication() ? 3 : ShowingProfile() ? 1 : 0;
+        return ShowingApplication() ? 4 : ShowingProfile() ? 1 : 0;
     }
 
     RECT PageActionsGroup() const {
@@ -2486,7 +2498,7 @@ private:
 
     void ArrangePaneTree() {
         // The native controls keep keyboard navigation and selection off the visible surface.
-        for (auto link : {paneInstall_, paneWebsite_, paneLunaStore_}) {
+        for (auto link : {paneInstall_, paneWebsite_, paneLunaStore_, paneAddons_}) {
             const auto row = PageActionRect(link);
             Arrange(link, OffscreenDetailX, 0, row.right - row.left, row.bottom - row.top, ShowingPageAction(link));
         }
@@ -2559,6 +2571,8 @@ private:
             if (!app_.platforms.empty()) description += Tr(L"\nПлатформы: ", L"\nPlatforms: ") + app_.platforms;
         } else if (home_) {
             title = Tr(L"Домой", L"Home");
+        } else if (addonsParent_.id) {
+            title = AddonsTitle(addonsParent_);
         } else if (const auto category = ActiveCategory()) {
             title = category->name;
             description = Tr(L"ID категории: ", L"Category ID: ") + std::to_wstring(category->id);
@@ -2616,7 +2630,7 @@ private:
     }
 
     int ActivePaneCategory() const {
-        return !home_ && !detail_ && !downloadsVisible_ && searchQuery_.empty() ? categoryId_ : -1;
+        return !home_ && !detail_ && !downloadsVisible_ && !addonsParent_.id && searchQuery_.empty() ? categoryId_ : -1;
     }
 
     int ActivePaneAccountCommand() const {
@@ -2762,7 +2776,8 @@ private:
         const bool showOverlay = !overlay_.empty() && showCatalog &&
                                  (apps_.items.empty() || tileIconWarmupJob_);
         const bool collectionOverview = ShowingCollectionOverview();
-        const bool fullHeading = showHome || collectionOverview || ShowingEntitySearch();
+        const bool showAddons = showCatalog && addonsParent_.id;
+        const bool fullHeading = showHome || showAddons || collectionOverview || ShowingEntitySearch();
         const bool showHeading = fullHeading || (showCatalog && StoreCardsView());
         const int headingBottom = fullHeading ? top + Px(44) : CategoryHeader(right).bottom;
         Arrange(pageHeading_, SidebarRight(), top, right - SidebarRight(), headingBottom - top, showHeading);
@@ -2791,7 +2806,7 @@ private:
         }
         const int tilesX = SidebarRight();
         const int tilesTop = showCollectionApps ? top + detailHeight :
-            StoreCardsView() ? CategoryHeader(right).bottom : top;
+            showCatalog && showHeading ? headingBottom : top;
         Arrange(tiles_, tilesX, tilesTop, right - tilesX,
                 bottom - tilesTop, showCollectionApps || (showCatalog && !showOverlay));
         if (showCatalog || showCollectionApps) {
@@ -3058,6 +3073,7 @@ private:
         RECT focus = {x + width + Px(7), row.top, row.right - (install ? 0 : Px(3)), row.bottom};
         SetBkMode(dc, TRANSPARENT);
         const auto label = install ? Tr(L"Установить…", L"Install…") :
+            action == detailAllAddons_ ? Tr(L"Все аддоны", L"All add-ons") :
             remove ? Tr(L"Удалить отзыв", L"Delete review") : Tr(L"Отправить отзыв", L"Submit review");
         TextAt(dc, bold_, color, focus, label);
         if ((state & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS)
@@ -3116,6 +3132,13 @@ private:
         DeleteDC(source);
     }
 
+    std::wstring AddonsActionLabel() const {
+        if (app_.parentAppId > 0) return Tr(L"К программе", L"Back to application");
+        const auto label = Tr(L"Аддоны", L"Add-ons");
+        return app_.addonCount < 0 ? std::wstring(label) :
+            label + (L" (" + std::to_wstring(app_.addonCount) + L")");
+    }
+
     void PaintPaneLink(HDC dc, const RECT& row, HWND link) {
         const bool install = link == paneInstall_;
         const bool disabled = !IsWindowEnabled(link);
@@ -3126,9 +3149,11 @@ private:
         if (link == paneLunaStore_ && paneLunaStoreLogo_)
             PaintBitmap(dc, paneLunaStoreLogo_, RECT{x, y, x + width, y + height});
         else
-            DrawPaneLinkIcon(dc, install ? paneInstallIcon_ : paneWebsiteIcon_, x, y, width, height, disabled);
+            DrawPaneLinkIcon(dc, install ? paneInstallIcon_ : link == paneAddons_ ? paneAddonsIcon_ : paneWebsiteIcon_,
+                             x, y, width, height, disabled);
         RECT text = {row.left + width + Px(5), row.top, row.right - Px(2), row.bottom};
         const auto label = install ? Tr(L"Установить…", L"Install…") :
+            link == paneAddons_ ? AddonsActionLabel() :
             link == paneWebsite_ ? Tr(L"Сайт разработчика", L"Developer website") :
                                    Tr(L"Открыть в LunaStore", L"Open in LunaStore");
         SetBkMode(dc, TRANSPARENT);
@@ -3193,9 +3218,10 @@ private:
             const auto group = PageActionsGroup();
             const auto body = BodyRect(group);
             DrawGroupBody(dc, body, body);
-            const auto title = ShowingApplication() ? Tr(L"Приложение", L"Application") : Tr(L"Профиль", L"Profile");
+            const auto title = ShowingProfile() ? Tr(L"Профиль", L"Profile") :
+                app_.parentAppId > 0 ? Tr(L"Аддон", L"Add-on") : Tr(L"Приложение", L"Application");
             DrawTaskGroup(dc, group, title, PaneGroup::None, true);
-            for (auto link : {paneInstall_, paneWebsite_, paneLunaStore_}) {
+            for (auto link : {paneInstall_, paneWebsite_, paneLunaStore_, paneAddons_}) {
                 if (ShowingPageAction(link)) PaintPaneLink(dc, PageActionRect(link), link);
             }
         }
@@ -3787,6 +3813,7 @@ private:
         std::wstring search;
         SearchKind searchKind = SearchKind::Apps;
         App app;
+        App addonsParent;
         int profile = 0;
         std::wstring profileName;
         bool collections = false;
@@ -3798,7 +3825,7 @@ private:
         bool SameContent(const NavigationPage& other) const {
             return home == other.home && category == other.category && search == other.search &&
                    searchKind == other.searchKind &&
-                   app.id == other.app.id && profile == other.profile && collections == other.collections &&
+                   addonsParent.id == other.addonsParent.id && app.id == other.app.id && profile == other.profile && collections == other.collections &&
                    collectionsOwner == other.collectionsOwner && collection.id == other.collection.id &&
                    notifications == other.notifications;
         }
@@ -3818,6 +3845,7 @@ private:
             page.search = entityQuery_;
             return page;
         }
+        page.addonsParent = addonsParent_;
         page.category = home_ ? 0 : categoryId_;
         if (!home_) page.search = searchQuery_;
         page.profile = profileId_;
@@ -3899,6 +3927,7 @@ private:
                 SelectCategory(page.category);
                 if (searchChanged && loadedCategory_ == page.category) ShowFilteredApps();
             }
+            if (page.addonsParent.id) ShowAddons(page.addonsParent);
             if (page.app.id) OpenDetails(page.app);
             if (page.profile) ShowUserProfile(page.profile, page.profileName);
             if (page.collections && (!page.collection.id || page.collectionFromOverview))
@@ -3943,6 +3972,7 @@ private:
         }
         if (page.profile) return page.profileName.empty() ? Tr(L"Профиль", L"Profile") : page.profileName;
         if (page.app.id && !page.app.title.empty()) return page.app.title;
+        if (page.addonsParent.id) return AddonsTitle(page.addonsParent);
         if (page.home && page.searchKind == SearchKind::Apps) return Tr(L"Домой", L"Home");
         if (!page.search.empty()) {
             const auto label = page.searchKind == SearchKind::Users ? Tr(L"Пользователи: ", L"Users: ") :
@@ -4111,7 +4141,7 @@ private:
             FillTree();
             if (!homeSections_.empty()) FillHome();
         }
-        if (missing) SelectCategory(0);
+        if (missing && !addonsParent_.id) SelectCategory(0);
         UpdateCategoryBanner();
         Layout();
     }
@@ -4385,6 +4415,7 @@ private:
     }
 
     std::wstring EmptyCatalogMessage() const {
+        if (addonsParent_.id) return Tr(L"У этого приложения нет аддонов.", L"This application has no add-ons.");
         if (WaitingForPlatforms()) return Tr(L"Загрузка списка платформ…", L"Loading platforms…");
         if (!searchQuery_.empty()) return Tr(L"Приложения не найдены.", L"No applications found.");
         return catalogApps_.empty() ? Tr(L"В этой категории нет приложений.", L"This category has no applications.") :
@@ -4444,7 +4475,7 @@ private:
     void ApplySearch(std::wstring query) {
         NavigationChange navigation(*this);
         Lowercase(query);
-        if (query.empty() && searchQuery_.empty() && entitySearch_ == SearchKind::Apps) return;
+        if (query.empty() && searchQuery_.empty() && entitySearch_ == SearchKind::Apps && !addonsParent_.id) return;
 
         searchQuery_ = std::move(query);
         if (categoryId_ != 0) {
@@ -4631,6 +4662,7 @@ private:
         NavigationChange navigation(*this);
         CloseUserProfile();
         Stop(browseJob_);
+        addonsParent_ = {};
         if (detail_) ClearDetailMedia();
         ClearSearch();
         entitySearch_ = kind;
@@ -4690,7 +4722,7 @@ private:
     void ShowAppTiles(std::vector<App> items) {
         const auto fields = [](const App& app) {
             return std::tie(app.id, app.title, app.author, app.version, app.platforms, app.description,
-                            app.requirements, app.icon, app.slogan, app.demo, app.price);
+                            app.requirements, app.icon, app.slogan, app.demo, app.price, app.parentAppId, app.addonCount);
         };
         if (!std::equal(apps_.items.begin(), apps_.items.end(), items.begin(), items.end(),
                         [&](const App& a, const App& b) { return fields(a) == fields(b); })) {
@@ -4873,7 +4905,7 @@ private:
     }
 
     bool ShowSearchSlogans() const {
-        return categoryId_ == 0 && !searchQuery_.empty() && !selectedCollection_.id;
+        return categoryId_ == 0 && !searchQuery_.empty() && !selectedCollection_.id && !addonsParent_.id;
     }
 
     void UpdateCatalogDescriptionColumn() {
@@ -5530,6 +5562,7 @@ private:
         NavigationChange navigation(*this);
         CloseUserProfile();
         if (!home_ || detail_ || downloadsVisible_) Stop(browseJob_);
+        addonsParent_ = {};
         if (!searchQuery_.empty()) {
             ClearSearch();
             loadedCategory_ = -1;
@@ -5564,7 +5597,7 @@ private:
         if (!row || !TreeView_GetItem(tree_, &item)) return;
         const int id = static_cast<int>(item.lParam);
         NavigationChange navigation(*this);
-        const bool changedPage = home_ || detail_ || downloadsVisible_ || id != categoryId_;
+        const bool changedPage = home_ || detail_ || downloadsVisible_ || addonsParent_.id || id != categoryId_;
         const bool clearQuery = id == 0 && (!searchQuery_.empty() || ShowingEntitySearch());
         if (clearQuery) ClearSearch();
         SelectCategory(id);
@@ -5573,7 +5606,11 @@ private:
 
     void SelectCategory(int id) {
         NavigationChange navigation(*this);
-        if (!home_ && !downloadsVisible_ && !detail_ && id == categoryId_) return;
+        if (!home_ && !downloadsVisible_ && !detail_ && !addonsParent_.id && id == categoryId_) return;
+        if (addonsParent_.id) {
+            Stop(browseJob_);
+            addonsParent_ = {};
+        }
         if (id != 0 && !searchQuery_.empty()) ClearSearch();
         CloseUserProfile();
         const bool returningFromCard = detail_ && !home_ && loadedCategory_ == id;
@@ -5595,6 +5632,57 @@ private:
         }
         Layout();
         UpdateCommands();
+    }
+
+    static std::wstring AddonsTitle(const App& parent) {
+        auto title = std::wstring(Tr(L"Аддоны", L"Add-ons"));
+        if (parent.addonCount >= 0) title += L" (" + std::to_wstring(parent.addonCount) + L")";
+        return title + L" — " + parent.title;
+    }
+
+    void ShowAddons(App parent) {
+        NavigationChange navigation(*this);
+        CloseUserProfile();
+        Stop(browseJob_);
+        if (detail_) ClearDetailMedia();
+        addonsParent_ = std::move(parent);
+        home_ = downloadsVisible_ = detail_ = false;
+        loadedCategory_ = -1;
+        catalogApps_.clear();
+        StopIcons();
+        apps_ = {};
+        ResetTiles();
+        UpdateCatalogDescriptionColumn();
+        Overlay(Tr(L"Загрузка аддонов…", L"Loading add-ons…"));
+        if (!downloadJob_) Status(Tr(L"Загрузка аддонов…", L"Loading add-ons…"));
+        SetFocus(tiles_);
+        Start<std::vector<App>>(browseJob_,
+            [id = addonsParent_.id, language = languagePreferences_.catalog](const Transfer& transfer) {
+                return Store(language).Addons(id, transfer);
+            },
+            [this](std::vector<App> items, const std::wstring& error) {
+                if (!error.empty()) {
+                    Overlay(error + Tr(L" Нажмите «Обновить».", L" Click Refresh."));
+                    Status(error);
+                    return;
+                }
+                addonsParent_.addonCount = static_cast<int>(items.size());
+                ShowAppTiles(std::move(items));
+                if (!downloadJob_) Status(categoryError_);
+            });
+    }
+
+    void OpenParentApplication() {
+        NavigationChange navigation(*this);
+        App parent;
+        if (addonsParent_.id == app_.parentAppId) {
+            parent = std::move(addonsParent_);
+        } else {
+            parent.id = app_.parentAppId;
+            parent.title = Tr(L"Приложение ", L"Application ") + std::to_wstring(parent.id);
+        }
+        addonsParent_ = {};
+        OpenDetails(parent);
     }
 
     void OpenApp(int row = -1) {
@@ -6268,6 +6356,7 @@ private:
 
     PaintSnapshot* DetailButtonSnapshot(HWND control) {
         if (control == detailInstall_) return &detailInstallSnapshot_;
+        if (control == detailAllAddons_) return &detailAllAddonsSnapshot_;
         if (control == detailAddCollection_) return &detailAddCollectionSnapshot_;
         if (control == detailPickCollections_) return &detailPickCollectionsSnapshot_;
         if (control == reviewStars_) return &reviewStarsSnapshot_;
@@ -6504,6 +6593,13 @@ private:
                 return 0;
             }
             if (self.profileId_) return 0;
+            if (const auto* addon = self.DetailAddonAt(hit)) {
+                const App entry = *addon;
+                NavigationChange navigation(self);
+                self.addonsParent_ = self.app_;
+                self.OpenDetails(entry);
+                return 0;
+            }
             std::wstring name;
             if (const int id = self.UserLinkAt(hit, &name)) {
                 self.ShowUserProfile(id, name);
@@ -6543,7 +6639,7 @@ private:
                     }
                     break;
                 }
-                if (self.ProfileRowAt(point) || self.UserLinkAt(point)) {
+                if (self.ProfileRowAt(point) || self.UserLinkAt(point) || self.DetailAddonAt(point)) {
                     SetCursor(LoadCursorW(nullptr, IDC_HAND));
                     return TRUE;
                 }
@@ -6687,6 +6783,8 @@ private:
         std::vector<DetailPlacement> controls = {
             {detailInstall_, Px(90), Px(88) - scroll, Px(128), Px(24), true}
         };
+        controls.push_back({detailAllAddons_, padding, detailAllAddonsY_ - scroll,
+                            (std::min)(Px(152), width), Px(26), ShowsDetailAddons()});
         const int collectionX = right - padding - Px(88);
         controls.push_back({detailAddCollection_, collectionX, Px(11) - scroll, Px(88), Px(24), true});
         controls.push_back({detailPickCollections_, collectionX, Px(35) - scroll, Px(88), Px(21), true});
@@ -6988,6 +7086,92 @@ private:
         SelectObject(dc, oldPen);
     }
 
+    bool ShowsDetailAddons() const {
+        return app_.parentAppId <= 0 && app_.addonCount > 0;
+    }
+
+    const App* DetailAddonAt(POINT documentPoint) const {
+        for (size_t i = 0; i < detailAddonRects_.size(); ++i)
+            if (PtInRect(&detailAddonRects_[i], documentPoint)) return &detailAddons_[i];
+        return nullptr;
+    }
+
+    int LayoutDetailAddons(int top, int left, int width) {
+        detailAddonRects_.clear();
+        if (!ShowsDetailAddons()) return top;
+
+        detailAddonsTop_ = top;
+        top += DetailSectionHeight() + Px(7);
+        const int gap = Px(8);
+        int rowWidth = width;
+        int rowHeight = Px(28);
+        switch (catalogView_) {
+        case CatalogView::Icons: rowWidth = Px(92); rowHeight = Px(76); break;
+        case CatalogView::List: rowWidth = Px(156); rowHeight = Px(23); break;
+        case CatalogView::Details: break;
+        case CatalogView::DetailsLarge: rowHeight = Px(40); break;
+        case CatalogView::Tiles: rowWidth = Px(188); rowHeight = Px(54); break;
+        case CatalogView::Cards: rowWidth = Px(214); rowHeight = Px(64); break;
+        }
+        rowWidth = (std::min)(rowWidth, width);
+        const int columns = (std::max)(1, (width + gap) / (rowWidth + gap));
+        for (int i = 0; i < static_cast<int>(detailAddons_.size()); ++i) {
+            const int x = left + i % columns * (rowWidth + gap);
+            const int y = top + i / columns * (rowHeight + gap);
+            detailAddonRects_.push_back({x, y, x + rowWidth, y + rowHeight});
+        }
+        detailAllAddonsY_ = detailAddonRects_.empty() ? top : detailAddonRects_.back().bottom + gap;
+        return detailAllAddonsY_ + Px(26) + left;
+    }
+
+    void PaintDetailAddons(HDC dc, int scroll) {
+        const auto textColor = GetSysColor(highContrast_ ? COLOR_WINDOWTEXT : COLOR_GRAYTEXT);
+        for (size_t i = 0; i < detailAddonRects_.size(); ++i) {
+            RECT box = detailAddonRects_[i];
+            OffsetRect(&box, 0, -scroll);
+            if (!RectVisible(dc, &box)) continue;
+            const auto& addon = detailAddons_[i];
+            const bool icons = catalogView_ == CatalogView::Icons;
+            const bool cards = catalogView_ == CatalogView::Cards;
+            const bool tiles = catalogView_ == CatalogView::Tiles;
+            const bool details = IsDetailsView(catalogView_);
+            if (cards || details) {
+                const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+                SetDCBrushColor(dc, highContrast_ ? textColor : MixColor(GetSysColor(COLOR_WINDOW), catalogAccent_, 42));
+                FrameRect(dc, &box, brush);
+            }
+            const int iconSize = (std::min)(static_cast<int>(box.right - box.left),
+                Px(icons || cards ? 48 : tiles ? 32 : catalogView_ == CatalogView::DetailsLarge ? 24 : 16));
+            const int x = icons ? box.left + (box.right - box.left - iconSize) / 2 : box.left + Px(5);
+            const int y = icons ? box.top + Px(3) : box.top + (box.bottom - box.top - iconSize) / 2;
+            if (i < detailAddonIcons_.size() && detailAddonIcons_[i])
+                PaintBitmap(dc, detailAddonIcons_[i], RECT{x, y, x + iconSize, y + iconSize});
+            else
+                DrawIconEx(dc, x, y, LoadIconW(nullptr, IDI_APPLICATION), iconSize, iconSize, 0, nullptr, DI_NORMAL);
+            const int textLeft = icons ? box.left : x + iconSize + Px(6);
+            const int textRight = box.right - Px(4);
+            const int textTop = icons ? y + iconSize + Px(3) : box.top;
+            const auto flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
+            if (tiles || cards) {
+                const int titleBottom = textTop + Px(19);
+                TextAt(dc, bold_, CatalogTitleColor(), RECT{textLeft, textTop, textRight, titleBottom}, addon.title, flags);
+                TextAt(dc, font_, textColor, RECT{textLeft, titleBottom, textRight, box.bottom - Px(4)},
+                       SummarizeDescription(addon.description), DT_WORDBREAK | DT_END_ELLIPSIS | DT_EDITCONTROL | DT_NOPREFIX);
+            } else if (details) {
+                const int columnWidth = (std::max)(0, textRight - textLeft) / 3;
+                TextAt(dc, font_, CatalogTitleColor(), RECT{textLeft, textTop, textLeft + columnWidth, box.bottom},
+                       addon.title, flags);
+                TextAt(dc, font_, textColor, RECT{textLeft + columnWidth, textTop, textLeft + 2 * columnWidth, box.bottom},
+                       addon.author, flags);
+                TextAt(dc, font_, textColor, RECT{textLeft + 2 * columnWidth, textTop, textRight, box.bottom},
+                       SummarizeDescription(addon.description), flags);
+            } else {
+                TextAt(dc, font_, CatalogTitleColor(), RECT{textLeft, textTop, textRight, box.bottom}, addon.title,
+                       flags | (icons ? DT_CENTER : DT_LEFT));
+            }
+        }
+    }
+
     void LayoutDetailPage() {
         RECT client = {};
         GetClientRect(detailPanel_, &client);
@@ -7072,6 +7256,7 @@ private:
             }
             nextTop += left;
         }
+        nextTop = LayoutDetailAddons(nextTop, left, width);
         detailHeight_ = LayoutReviews(nextTop, left, width) + left;
         PositionDetailViewport(client, right, scrollbar);
     }
@@ -7696,6 +7881,12 @@ private:
             }
         }
 
+        if (ShowsDetailAddons()) {
+            const auto title = Tr(L"Аддоны (", L"Add-ons (") + std::to_wstring(app_.addonCount) + L")";
+            section(detailAddonsTop_, title.c_str());
+            PaintDetailAddons(dc, scroll);
+        }
+
         if (!HasReviewSection()) return;
         section(ratingTop_, Tr(L"Рейтинг", L"Rating"));
         const int ratingY = ratingTop_ + heading - scroll + Px(8);
@@ -7861,6 +8052,8 @@ private:
 
     void Describe() {
         descriptionWidth_ = -1;
+        ChangeText(paneAddons_, AddonsActionLabel());
+        InvalidateRect(pane_, nullptr, FALSE);
         SetDetailText(detailText_[0], app_.description.empty() ? Tr(L"Описание отсутствует.", L"No description available.") : app_.description);
         SetDetailText(detailText_[1], app_.requirements);
         SetDetailText(detailText_[2], app_.platforms);
@@ -7883,7 +8076,7 @@ private:
 
     struct DistributionRow {
         size_t build;
-        int top = 0, notesTop = 0, bottom = 0;
+        int top = 0, notesTop = 0, bottom = 0, versionHeight = 0;
         DetailTextSection notes;
     };
 
@@ -7908,6 +8101,13 @@ private:
 
     static std::wstring DistributionVersion(const Distribution& build) {
         return build.platforms.empty() ? build.version : build.version + L" — " + build.platforms;
+    }
+
+    static std::wstring DistributionLanguage(const Distribution& build) {
+        if (build.language == L"all") return Tr(L"Все языки", L"All languages");
+        auto label = build.language;
+        if (!label.empty()) CharUpperBuffW(&label[0], static_cast<DWORD>(label.size()));
+        return label;
     }
 
     static std::wstring CatalogDate(const std::wstring& date) {
@@ -7946,7 +8146,8 @@ private:
             for (auto& row : distributionRows_) {
                 const auto& build = PickerBuilds()[row.build];
                 row.top = height;
-                height += (std::max)(Px(35), measure(DistributionVersion(build), client.right * 2 / 3) + Px(12));
+                row.versionHeight = measure(DistributionVersion(build), client.right * 2 / 3);
+                height += (std::max)(Px(55), row.versionHeight + Px(34));
                 row.notesTop = height;
                 if (row.notes.blocks.empty() && build.notes.find_first_not_of(L" \t\r\n") != std::wstring::npos)
                     SetDetailText(row.notes, build.notes, versions_);
@@ -8052,7 +8253,40 @@ private:
                                                              : GetSysColor(COLOR_HIGHLIGHT));
             }
             const auto rowText = solidSelection ? GetSysColor(COLOR_HIGHLIGHTTEXT) : textColor;
-            cell({columns[0], top, columns[1], middle}, DistributionVersion(build), font_, rowText, true);
+            const int versionTop = top + (middle - top - row.versionHeight - Px(22)) / 2;
+            const int metadataTop = versionTop + row.versionHeight + Px(4);
+            TextAt(dc, font_, rowText,
+                   RECT{Px(8), versionTop, columns[1] - Px(8), versionTop + row.versionHeight},
+                   DistributionVersion(build), DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+
+            const auto number = L"#" + std::to_wstring(build.id);
+            const auto language = DistributionLanguage(build);
+            const auto textWidth = [&](HFONT font, const std::wstring& text) {
+                SIZE size = {};
+                const auto old = SelectObject(dc, font);
+                GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size);
+                SelectObject(dc, old);
+                return static_cast<int>(size.cx);
+            };
+            const int numberWidth = textWidth(font_, number);
+            const int gap = Px(6);
+            const int badgeWidth = (std::min)(textWidth(bold_, language) + Px(10),
+                                             columns[1] - numberWidth - gap - Px(12));
+            const bool showLanguage = !language.empty() && badgeWidth >= Px(20);
+            const int groupWidth = numberWidth + (showLanguage ? badgeWidth + gap : 0);
+            const int groupLeft = (std::max)(Px(4), (columns[1] - groupWidth) / 2);
+            int numberLeft = groupLeft;
+            if (showLanguage) {
+                const RECT badge = {groupLeft, metadataTop, groupLeft + badgeWidth, metadataTop + Px(18)};
+                if (themed) fill(badge, MixColor(surface, catalogAccent_, 20));
+                SetDCBrushColor(dc, solidSelection ? rowText : grid);
+                FrameRect(dc, &badge, brush);
+                TextAt(dc, bold_, themed ? linkColor : rowText, badge, language,
+                       DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+                numberLeft = badge.right + gap;
+            }
+            TextAt(dc, font_, rowText, RECT{numberLeft, metadataTop, columns[1] - Px(3), metadataTop + Px(18)}, number,
+                   DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
             cell({columns[1], top, columns[2], middle}, CatalogDate(build.published), font_, rowText, false);
             if (row.notes.blocks.empty()) {
                 cell({0, middle, client.right, bottom}, DistributionNotes(build), font_, textColor, true);
@@ -8318,7 +8552,7 @@ private:
         const auto& builds = PickerBuilds();
         distributionRows_.reserve(builds.size());
         for (size_t i = 0; i < builds.size(); ++i)
-            distributionRows_.push_back({i, 0, 0, 0, {}});
+            distributionRows_.push_back({i, 0, 0, 0, 0, {}});
         const auto available = std::find_if(builds.begin(), builds.end(),
             [](const Distribution& build) { return !build.url.empty(); });
         SortDistributions(available == builds.end() ? nullptr : &*available);
@@ -8416,10 +8650,17 @@ private:
         Start<std::vector<Distribution>>(distributionListJob_,
             [id = app.id, language = languagePreferences_.catalog](const Transfer& transfer) {
                 auto cached = ReadCachedDistributions(language, id);
-                if (cached.found) return std::move(cached.items);
-                auto builds = Store(language).Builds(id, transfer);
-                SaveCachedDistributions(language, id, builds, transfer.stop);
-                return builds;
+                if (cached.found && !cached.needsRefresh) return std::move(cached.items);
+                try {
+                    auto builds = Store(language).Builds(id, transfer);
+                    SaveCachedDistributions(language, id, builds, transfer.stop);
+                    return builds;
+                } catch (const std::exception&) {
+                    if (!cached.found || WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) throw;
+                } catch (const std::wstring&) {
+                    if (!cached.found || WaitForSingleObject(transfer.stop, 0) == WAIT_OBJECT_0) throw;
+                }
+                return std::move(cached.items);
             },
             [this](std::vector<Distribution> builds, const std::wstring& error) {
                 distributionBuilds_ = std::move(builds);
@@ -8445,6 +8686,11 @@ private:
         if (detailPanel_ && GetCapture() == detailPanel_) ReleaseCapture();
         InvalidateDetailCanvas();
         Stop(appIconJob_);
+        Stop(detailAddonIconsJob_);
+        for (auto image : detailAddonIcons_) if (image) DeleteObject(image);
+        detailAddonIcons_.clear();
+        detailAddons_.clear();
+        detailAddonRects_.clear();
         Stop(screenshotJob_);
         Stop(previewJob_);
         if (preview_) DestroyWindow(preview_);
@@ -8469,6 +8715,20 @@ private:
                         RECT header = {Px(8), Px(8), Px(86), Px(86)};
                         InvalidateRect(distributionWindow_, &header, FALSE);
                     }
+                });
+        }
+        if (!detailAddons_.empty()) {
+            std::vector<std::wstring> urls;
+            for (const auto& addon : detailAddons_) urls.push_back(addon.icon);
+            Start<std::vector<std::string>>(detailAddonIconsJob_,
+                [this, urls = std::move(urls)](const Transfer& transfer) {
+                    return LoadImageBatch(CacheKind::Icons, urls, transfer);
+                },
+                [this](std::vector<std::string> images, const std::wstring& error) {
+                    if (!error.empty()) return;
+                    for (const auto& image : images)
+                        detailAddonIcons_.push_back(image.empty() ? nullptr : PictureBitmap(image, Px(48), Px(48)));
+                    InvalidateDetailCanvas();
                 });
         }
         screenshots_.assign(app_.screenshots.size(), nullptr);
@@ -8600,7 +8860,7 @@ private:
         Start<AppDetails>(browseJob_,
             [id, language = languagePreferences_.catalog, refresh](const Transfer& transfer) {
                 auto cached = ReadCachedDistributions(language, id);
-                const bool useCache = cached.found && !refresh;
+                const bool useCache = cached.found && !cached.needsRefresh && !refresh;
                 AppDetails result;
                 try {
                     result = Store(language).Details(id, transfer, useCache ? &cached.items : nullptr);
@@ -8622,7 +8882,10 @@ private:
             [this](AppDetails result, const std::wstring& error) {
                 if (error.empty() && result.detailsError.empty()) {
                     ClearDetailMedia();
+                    if (result.app.parentAppId <= 0) result.app.parentAppId = app_.parentAppId;
+                    if (result.app.addonCount < 0) result.app.addonCount = app_.addonCount;
                     app_ = std::move(result.app);
+                    detailAddons_ = std::move(result.addonPreview);
                     if (!app_.reviewsUnavailable) {
                         if (app_.reviews.empty()) {
                             searchableReviews_.erase(app_.id);
@@ -9363,7 +9626,8 @@ private:
 
         homeSections_.clear();
         LoadHomeFromCache();
-        if (!home_) LoadApps();
+        if (addonsParent_.id) ShowAddons(addonsParent_);
+        else if (!home_) LoadApps();
         UpdateCommands();
     }
 
@@ -11329,6 +11593,14 @@ private:
                     if (home_) ShowHome();
                     else SelectCategory(categoryId_);
                 }
+            } else if (addonsParent_.id) {
+                if (detail_) {
+                    ShowAddons(addonsParent_);
+                } else {
+                    auto parent = std::move(addonsParent_);
+                    addonsParent_ = {};
+                    OpenDetails(parent);
+                }
             } else if (home_) {
                 ShowHome();
             } else if (detail_) {
@@ -11375,6 +11647,7 @@ private:
                 ResetAppLike();
                 LoadDetails(true);
             }
+            else if (addonsParent_.id) ShowAddons(addonsParent_);
             else if (home_) LoadHome();
             else LoadApps(true);
             break;
@@ -11382,6 +11655,12 @@ private:
             if (ShowingEntitySearch()) OpenSearchUser();
             else if (home_ && !detail_ && !downloadsVisible_) OpenHomeEntry(homeFocus_);
             else OpenApp();
+            break;
+        case AppAddons:
+            if (ShowingApplication()) {
+                if (app_.parentAppId > 0) OpenParentApplication();
+                else ShowAddons(app_);
+            }
             break;
         case Install:
             ChooseDistribution();
@@ -11498,11 +11777,11 @@ private:
     PaintSnapshot detailAddCollectionSnapshot_, detailPickCollectionsSnapshot_;
     HWND detailPanel_ = nullptr, detailBar_ = nullptr, detailInstall_ = nullptr;
     HWND reviewStars_ = nullptr, reviewText_ = nullptr, reviewSave_ = nullptr, reviewDelete_ = nullptr, reviewSignIn_ = nullptr;
-    HWND paneInstall_ = nullptr, paneWebsite_ = nullptr, paneLunaStore_ = nullptr, preview_ = nullptr;
+    HWND paneInstall_ = nullptr, paneWebsite_ = nullptr, paneLunaStore_ = nullptr, paneAddons_ = nullptr, preview_ = nullptr;
     HWND hotActionLink_ = nullptr;
     HBITMAP paneLunaStoreLogo_ = nullptr;
-    HICON paneInstallIcon_ = nullptr, paneWebsiteIcon_ = nullptr;
-    PaintSnapshot detailInstallSnapshot_;
+    HICON paneInstallIcon_ = nullptr, paneWebsiteIcon_ = nullptr, paneAddonsIcon_ = nullptr;
+    PaintSnapshot detailInstallSnapshot_, detailAllAddonsSnapshot_;
     HWND hotPaneLink_ = nullptr;
     PaintSnapshot reviewStarsSnapshot_, reviewSaveSnapshot_, reviewDeleteSnapshot_;
     PaneDetailsMeasure paneDetailsMeasures_[2];
@@ -11521,6 +11800,12 @@ private:
         {Tr(L"Платформы", L"Platforms"), 0, {}}
     };
     Job* appIconJob_ = nullptr;
+    HWND detailAllAddons_ = nullptr;
+    Job* detailAddonIconsJob_ = nullptr;
+    std::vector<App> detailAddons_;
+    std::vector<HBITMAP> detailAddonIcons_;
+    std::vector<RECT> detailAddonRects_;
+    int detailAddonsTop_ = 0, detailAllAddonsY_ = 0;
     Job* screenshotJob_ = nullptr;
     Job* previewJob_ = nullptr;
     struct DetailBand {
@@ -11700,6 +11985,7 @@ private:
     Job* profileIconJob_ = nullptr;
     std::vector<HBITMAP> profileIcons_;
     RECT publisherLinkBounds_ = {};
+    App addonsParent_;
     int categoryId_ = 0, loadedCategory_ = -1, tileHeight_ = -1;
     int tileColumns_ = -1;
     std::vector<NavigationPage> backHistory_, forwardHistory_;

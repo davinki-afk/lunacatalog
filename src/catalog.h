@@ -39,6 +39,8 @@ struct App {
     std::wstring title, author, version, platforms, description, requirements, icon, slogan;
     std::wstring publisher, developerSite;
     int publisherId = 0;
+    int parentAppId = 0;
+    int addonCount = -1;
     std::vector<std::wstring> screenshots, platformCodes;
     bool demo = false;
     double price = -1;
@@ -64,6 +66,8 @@ struct Distribution {
     bool notesKnown = false;
     DistributionType type = DistributionType::File;
     std::wstring archivePath;
+    std::wstring language;
+    bool languageKnown = false;
 };
 
 template<class T>
@@ -107,6 +111,7 @@ struct UserProfile {
 
 struct AppDetails {
     App app;
+    std::vector<App> addonPreview;
     std::vector<Distribution> builds;
     std::wstring detailsError, buildsError;
 };
@@ -163,6 +168,7 @@ public:
     std::vector<Platform> Platforms(const Transfer& transfer) const;
     std::vector<Category> Categories(const Transfer& transfer) const;
     std::vector<App> Apps(int category, const Transfer& transfer) const;
+    std::vector<App> Addons(int appId, const Transfer& transfer) const;
     Page<AccountNotification> Notifications(int page, AccountSession& session, const Transfer& transfer) const;
     bool MarkNotificationsRead(AccountSession& session, const Transfer& transfer) const;
     UserProfile Profile(int id, const Transfer& transfer) const;

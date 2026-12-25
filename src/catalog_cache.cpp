@@ -751,16 +751,18 @@ std::wstring SnapshotText(const Json& item, const char* key) {
 }
 
 Json DistributionSnapshot(const Distribution& item) {
-    return {{"id", item.id}, {"version", ToUtf8(item.version)}, {"platforms", ToUtf8(item.platforms)},
-            {"published", ToUtf8(item.published)}, {"url", ToUtf8(item.url)}, {"notes", ToUtf8(item.notes)},
-            {"notesKnown", item.notesKnown}, {"type", static_cast<int>(item.type)}, {"path", ToUtf8(item.archivePath)}};
+    Json snapshot = {{"id", item.id}, {"version", ToUtf8(item.version)}, {"platforms", ToUtf8(item.platforms)},
+                     {"published", ToUtf8(item.published)}, {"url", ToUtf8(item.url)}, {"notes", ToUtf8(item.notes)},
+                     {"notesKnown", item.notesKnown}, {"type", static_cast<int>(item.type)}, {"path", ToUtf8(item.archivePath)}};
+    if (item.languageKnown) snapshot["language"] = ToUtf8(item.language);
+    return snapshot;
 }
 
 Distribution ParseDistributionSnapshot(const Json& item) {
     return {item.at("id").get<int>(), SnapshotText(item, "version"), SnapshotText(item, "platforms"),
             SnapshotText(item, "published"), SnapshotText(item, "url"), SnapshotText(item, "notes"),
             item.at("notesKnown").get<bool>(), static_cast<DistributionType>(item.at("type").get<int>()),
-            SnapshotText(item, "path")};
+            SnapshotText(item, "path"), FromUtf8(item.value("language", "")), item.contains("language")};
 }
 
 Json CollectionSnapshot(const UserCollection& item) {
@@ -788,7 +790,10 @@ std::wstring CollectionScope(int owner, bool own) {
 }
 
 CachedList<Distribution> ReadCachedDistributions(CatalogLanguage language, int app) {
-    return ReadSnapshot<Distribution>(CacheKind::Distributions, language, std::to_wstring(app), ParseDistributionSnapshot);
+    auto cached = ReadSnapshot<Distribution>(CacheKind::Distributions, language, std::to_wstring(app), ParseDistributionSnapshot);
+    cached.needsRefresh = std::any_of(cached.items.begin(), cached.items.end(),
+                                      [](const Distribution& item) { return !item.languageKnown; });
+    return cached;
 }
 
 void SaveCachedDistributions(CatalogLanguage language, int app, const std::vector<Distribution>& items, HANDLE stop) {
